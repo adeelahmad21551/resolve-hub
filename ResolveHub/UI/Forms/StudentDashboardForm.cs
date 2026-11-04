@@ -104,6 +104,14 @@ namespace ResolveHub.UI.Forms
 
             mainCol.Controls.Add(BuildTopBar(), 0, 0);
 
+            // Wrapper gives the scrollable area a contrasting track background
+            var scrollWrapper = new Panel
+            {
+                Dock      = DockStyle.Fill,
+                BackColor = ColorTranslator.FromHtml("#C8DAD7")  // contrasting scrollbar track
+            };
+            mainCol.Controls.Add(scrollWrapper, 0, 1);
+
             _contentArea = new Panel
             {
                 Dock       = DockStyle.Fill,
@@ -111,7 +119,7 @@ namespace ResolveHub.UI.Forms
                 BackColor  = AppTheme.Background,
                 Padding    = new Padding(AppTheme.SpaceLG)
             };
-            mainCol.Controls.Add(_contentArea, 0, 1);
+            scrollWrapper.Controls.Add(_contentArea);
 
             // Start on Dashboard panel
             ShowDashboard();
@@ -167,7 +175,6 @@ namespace ResolveHub.UI.Forms
                              AddNavItem(nav, "📝  Submit Complaint",  () => ShowSubmitPanel());
                              AddNavItem(nav, "📋  My Complaints",     () => ShowMyComplaints());
                              AddNavItem(nav, "🔔  Notifications",     () => ShowNotifications());
-                             AddNavItem(nav, "⚙️  Settings",         () => ShowSettings());
             layout.Controls.Add(nav, 0, 1);
 
             // User block
@@ -329,36 +336,48 @@ namespace ResolveHub.UI.Forms
         {
             _contentArea.Controls.Clear();
 
-            var outer = new TableLayoutPanel
+            // Outer panel sized to at least the visible area so cards never get cut off
+            var outer = new Panel
+            {
+                Dock      = DockStyle.Top,
+                BackColor = Color.Transparent,
+                Padding   = new Padding(0)
+            };
+
+            var stack = new TableLayoutPanel
             {
                 Dock        = DockStyle.Top,
                 ColumnCount = 1,
-                RowCount    = 4,
-                AutoSize    = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                RowCount    = 5,
                 BackColor   = Color.Transparent
             };
+            // row heights: heading=80, spacer=24, stat cards=110, spacer=24, bottom row=460
+            stack.RowStyles.Add(new RowStyle(SizeType.Absolute, 80));
+            stack.RowStyles.Add(new RowStyle(SizeType.Absolute, AppTheme.SpaceLG));
+            stack.RowStyles.Add(new RowStyle(SizeType.Absolute, 110));
+            stack.RowStyles.Add(new RowStyle(SizeType.Absolute, AppTheme.SpaceLG));
+            stack.RowStyles.Add(new RowStyle(SizeType.Absolute, 480));
+            stack.Height = 80 + AppTheme.SpaceLG + 110 + AppTheme.SpaceLG + 480;
 
             // Page heading
-            outer.Controls.Add(PageHeading(
+            stack.Controls.Add(PageHeading(
                 "Student Dashboard",
                 $"Welcome, {_currentUser.FullName.Split(' ')[0]}. Submit a hostel issue and track your complaints here.",
-                DateTime.Now.ToString("dddd, dd MMM yyyy")));
+                DateTime.Now.ToString("dddd, dd MMM yyyy")), 0, 0);
 
-            outer.Controls.Add(Spacer(AppTheme.SpaceLG));
+            stack.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent }, 0, 1);
 
             // Stat cards row
-            outer.Controls.Add(BuildStatCards());
+            stack.Controls.Add(BuildStatCards(), 0, 2);
 
-            outer.Controls.Add(Spacer(AppTheme.SpaceLG));
+            stack.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent }, 0, 3);
 
             // Bottom: Submit form | Recent complaints (side-by-side)
             var bottomRow = new TableLayoutPanel
             {
+                Dock        = DockStyle.Fill,
                 ColumnCount = 2,
                 RowCount    = 1,
-                AutoSize    = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor   = Color.Transparent
             };
             bottomRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42f));
@@ -366,8 +385,10 @@ namespace ResolveHub.UI.Forms
 
             bottomRow.Controls.Add(BuildQuickSubmitCard(), 0, 0);
             bottomRow.Controls.Add(BuildRecentComplaintsCard(), 1, 0);
-            outer.Controls.Add(bottomRow);
+            stack.Controls.Add(bottomRow, 0, 4);
 
+            outer.Controls.Add(stack);
+            outer.Height = stack.Height;
             _contentArea.Controls.Add(outer);
             RefreshStats();
         }
@@ -379,14 +400,14 @@ namespace ResolveHub.UI.Forms
         {
             var row = new TableLayoutPanel
             {
+                Dock        = DockStyle.Fill,
                 ColumnCount = 4,
                 RowCount    = 1,
-                AutoSize    = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor   = Color.Transparent
             };
             for (int i = 0; i < 4; i++)
                 row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+            row.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
             _statTotal      = AddStatCard(row, 0, "Total Complaints", "📋");
             _statPending    = AddStatCard(row, 1, "Pending",           "⏳");
@@ -465,8 +486,7 @@ namespace ResolveHub.UI.Forms
             {
                 BackColor = AppTheme.Surface,
                 Margin    = new Padding(0, 0, AppTheme.SpaceMD, 0),
-                Dock      = DockStyle.Fill,
-                MinimumSize = new Size(0, 420)
+                Dock      = DockStyle.Fill
             };
             card.Paint += PaintCardShadow;
 
@@ -560,8 +580,7 @@ namespace ResolveHub.UI.Forms
             var card = new Panel
             {
                 BackColor   = AppTheme.Surface,
-                Dock        = DockStyle.Fill,
-                MinimumSize = new Size(0, 420)
+                Dock        = DockStyle.Fill
             };
             card.Paint += PaintCardShadow;
 
@@ -718,33 +737,18 @@ namespace ResolveHub.UI.Forms
             _contentArea.Controls.Add(PageHeading("Notifications", "No new notifications.", ""));
         }
 
-        // -----------------------------------------------------------------
-        // Settings placeholder
-        // -----------------------------------------------------------------
-        private void ShowSettings()
-        {
-            _contentArea.Controls.Clear();
-            _contentArea.Controls.Add(PageHeading("Settings", "Account settings coming soon.", ""));
-        }
+
 
         // =================================================================
         // DATA OPERATIONS
         // =================================================================
 
-        /// <summary>Loads all complaints for the current student from the DB and into the engine.</summary>
+        /// <summary>Initialises an empty in-memory complaint list (no DB load — complaints are session-only).</summary>
         private void LoadComplaints()
         {
-            try
-            {
-                _complaints = _db.GetComplaintsByStudent(_currentUser.Id);
-                foreach (var c in _complaints)
-                    _engine.Ingest(c);   // hydrate in-memory structures
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Could not load complaints: {ex.Message}", "Error",
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
+            // Complaints are stored in-memory only for the duration of the session.
+            // They are NOT loaded from or saved to the database.
+            _complaints = [];
         }
 
         /// <summary>Handles the submit complaint button click.</summary>
@@ -769,9 +773,12 @@ namespace ResolveHub.UI.Forms
 
             try
             {
+                // Generate a sequential complaint number from the in-memory list only
+                int nextNum = 1000 + _complaints.Count + 1;
                 var complaint = new Complaint
                 {
-                    ComplaintNumber = await Task.Run(() => _db.GenerateComplaintNumber()),
+                    Id              = -(_complaints.Count + 1), // negative = in-memory only
+                    ComplaintNumber = $"HC-{nextNum}",
                     Title           = title,
                     Description     = desc,
                     Category        = category,
@@ -785,12 +792,12 @@ namespace ResolveHub.UI.Forms
                     CreatedAt       = DateTime.UtcNow
                 };
 
-                // Engine checks for duplicates
+                // Engine checks for duplicates (in-memory)
                 var (isNew, result) = _engine.Ingest(complaint);
 
                 if (!isNew)
                 {
-                    await Task.Run(() => _db.IncrementDuplicateCount(result.Id));
+                    result.DuplicateCount++;
                     MessageBox.Show(
                         $"A similar complaint already exists ({result.ComplaintNumber}).\n" +
                         $"Your report has been merged and the priority has been increased.\n" +
@@ -800,8 +807,7 @@ namespace ResolveHub.UI.Forms
                 }
                 else
                 {
-                    int newId = await Task.Run(() => _db.CreateComplaint(complaint));
-                    complaint.Id = newId;
+                    // In-memory only — NOT saved to database
                     _complaints.Insert(0, complaint);
 
                     MessageBox.Show(

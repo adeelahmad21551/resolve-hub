@@ -124,38 +124,6 @@ namespace ResolveHub.Data
                 new SqliteParameter("@hash",   hash),
                 new SqliteParameter("@hostel", "Hostel B"),
                 new SqliteParameter("@room",   "204"));
-
-            // Seed sample complaints
-            long studentId = (long)(ExecuteScalar("SELECT Id FROM Users WHERE Email = 'student@resolvehub.com';") ?? 1L);
-
-            var sampleComplaints = new (string num, string title, string cat, string hostel, string floor, string room, int urgency, int status, int dupCount, string createdAt)[]
-            {
-                ("HC-1022", "Mess food quality",      "Mess issues",    "Hostel B", "Ground", "204", 2, 2, 2, "2026-10-20"),
-                ("HC-1036", "Wi-Fi connection problem","Wi-Fi",          "Hostel B", "Floor 2","204", 2, 0, 1, "2026-10-22"),
-                ("HC-1041", "Room light not working", "Electricity",    "Hostel B", "Floor 2","204", 3, 1, 0, "2026-10-23"),
-                ("HC-1048", "Water supply issue",     "Water supply",   "Hostel B", "Floor 2","204", 3, 0, 0, "2026-10-24"),
-            };
-
-            foreach (var c in sampleComplaints)
-            {
-                ExecuteNonQuery(@"
-                    INSERT OR IGNORE INTO Complaints
-                        (ComplaintNumber, Title, Category, HostelName, FloorName, RoomNumber,
-                         Urgency, Status, DuplicateCount, StudentId, StudentName, CreatedAt)
-                    VALUES (@num,@title,@cat,@hostel,@floor,@room,@urg,@stat,@dup,@sid,@sname,@cat2);",
-                    new SqliteParameter("@num",   c.num),
-                    new SqliteParameter("@title", c.title),
-                    new SqliteParameter("@cat",   c.cat),
-                    new SqliteParameter("@hostel",c.hostel),
-                    new SqliteParameter("@floor", c.floor),
-                    new SqliteParameter("@room",  c.room),
-                    new SqliteParameter("@urg",   c.urgency),
-                    new SqliteParameter("@stat",  c.status),
-                    new SqliteParameter("@dup",   c.dupCount),
-                    new SqliteParameter("@sid",   studentId),
-                    new SqliteParameter("@sname", "Aarav Sharma"),
-                    new SqliteParameter("@cat2",  c.createdAt));
-            }
         }
 
         // -----------------------------------------------------------------

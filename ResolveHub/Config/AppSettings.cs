@@ -23,13 +23,10 @@ namespace ResolveHub.Config
     {
         // -----------------------------------------------------------------
         // Application identity
-        // -----------------------------------------------------------------
         public const string AppName    = "Resolve Hub";
         public const string AppVersion = "1.0.0";
 
-        // -----------------------------------------------------------------
         // Brand colours — single source of truth for the UI theme
-        // -----------------------------------------------------------------
         public const string PrimaryColorHex   = "#1A7F6E";   // Deep teal (from logo)
         public const string SecondaryColorHex = "#0D2B27";   // Dark green-black
         public const string BackgroundHex     = "#F7F9F8";   // Off-white
@@ -38,32 +35,24 @@ namespace ResolveHub.Config
         public const string TextMediumHex     = "#3D5550";
         public const string AccentGreenHex    = "#27AE85";
 
-        // -----------------------------------------------------------------
         // Database — path is outside the project directory so it is never
         // accidentally included in a git commit.
-        // -----------------------------------------------------------------
         public static string DatabasePath =>
             Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 "ResolveHub",
                 "resolvehub.db");
 
-        // -----------------------------------------------------------------
         // Uploads directory — sibling of the executable, never served publicly
-        // -----------------------------------------------------------------
         public static string UploadsDirectory =>
             Path.Combine(AppContext.BaseDirectory, "Uploads");
 
-        // -----------------------------------------------------------------
         // TCP socket settings (loopback only — not accessible externally)
-        // -----------------------------------------------------------------
         public const string TcpHost    = "127.0.0.1";
         public const int    TcpPort    = 5000;
         public const int    TcpTimeout = 5_000;   // milliseconds
 
-        // -----------------------------------------------------------------
         // Complaint numbering
-        // -----------------------------------------------------------------
         public const int    ComplaintNumberBase = 1000;
     }
 }
