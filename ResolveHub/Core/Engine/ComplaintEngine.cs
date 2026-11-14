@@ -39,8 +39,8 @@ namespace ResolveHub.Core.Engine
             string[] categories =
             [
                 "water supply", "electricity", "room maintenance",
-                "wi-fi", "mess issues", "sanitation", "security",
-                "laundry", "lift", "plumbing"
+                "mess issues", "sanitation", "security",
+                "laundry", "lift", "plumbing", "other"
             ];
 
             string[] hostels =

@@ -4,6 +4,7 @@
 // =============================================================================
 
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
 namespace ResolveHub.UI.Theme
@@ -45,11 +46,43 @@ namespace ResolveHub.UI.Theme
         public static readonly Font FontHeading1  = new("Segoe UI", 22f, FontStyle.Bold);
         public static readonly Font FontHeading2  = new("Segoe UI", 16f, FontStyle.Bold);
         public static readonly Font FontHeading3  = new("Segoe UI", 13f, FontStyle.Bold);
-        public static readonly Font FontBody      = new("Segoe UI",  9.5f, FontStyle.Regular);
-        public static readonly Font FontBodySmall = new("Segoe UI",  8.5f, FontStyle.Regular);
-        public static readonly Font FontLabel     = new("Segoe UI",  9f,  FontStyle.Regular);
-        public static readonly Font FontButton    = new("Segoe UI", 10f, FontStyle.Bold);
-        public static readonly Font FontCaption   = new("Segoe UI",  8f,  FontStyle.Regular);
+        public static readonly Font FontStat      = new("Segoe UI", 26f, FontStyle.Bold);
+        public static readonly Font FontBody      = new("Segoe UI", 10f, FontStyle.Regular);
+        public static readonly Font FontBodySmall = new("Segoe UI",  9f, FontStyle.Regular);
+        public static readonly Font FontLabel     = new("Segoe UI",  9.5f, FontStyle.Regular);
+        public static readonly Font FontButton    = new("Segoe UI", 10.5f, FontStyle.Bold);
+        public static readonly Font FontCaption   = new("Segoe UI",  8.5f, FontStyle.Regular);
+        public static readonly Font FontNav       = new("Segoe UI", 10f, FontStyle.Regular);
+        public static readonly Font FontNavActive = new("Segoe UI", 10f, FontStyle.Bold);
+
+        /// <summary>
+        /// Segoe MDL2 Assets glyphs sit inside the em square, so they do not get
+        /// sliced in half the way colour emoji do inside a WinForms label.
+        /// </summary>
+        public static readonly string IconFamily =
+            Array.Exists(FontFamily.Families, f => f.Name.Equals("Segoe MDL2 Assets", StringComparison.OrdinalIgnoreCase))
+                ? "Segoe MDL2 Assets"
+                : "Segoe UI Symbol";
+
+        public static Font IconFont(float size) =>
+            new(IconFamily, size, FontStyle.Regular, GraphicsUnit.Point);
+
+        /// <summary>Pixel height that fully contains a font, including WinForms label padding.</summary>
+        public static int LineHeight(Font font, int extra = 12) => font.Height + extra;
+
+        public static int ComfortableButtonHeight => Math.Max(48, FontButton.Height + 26);
+
+        // Segoe MDL2 Assets code points used by the shell.
+        public const string IconHome      = "\uE80F";
+        public const string IconEdit      = "\uE70F";
+        public const string IconList      = "\uE8FD";
+        public const string IconBell      = "\uEA8F";
+        public const string IconCheck     = "\uE73E";
+        public const string IconClock     = "\uE823";
+        public const string IconWrench    = "\uE90F";
+        public const string IconCalendar  = "\uE787";
+        public const string IconContact   = "\uE77B";
+        public const string IconStack     = "\uE8F1";
 
         // -----------------------------------------------------------------
         // Spacing / sizing constants (8-pt grid)
@@ -61,10 +94,10 @@ namespace ResolveHub.UI.Theme
         public const int SpaceXL  = 32;
         public const int SpaceXXL = 48;
 
-        public const int CornerRadius  = 8;
-        public const int InputHeight   = 38;
-        public const int ButtonHeight  = 44;
-        public const int SidebarWidth  = 220;
+        public const int CornerRadius  = 12;
+        public const int InputHeight   = 40;
+        public const int ButtonHeight  = 48;
+        public const int SidebarWidth  = 248;
 
         // -----------------------------------------------------------------
         // Factory methods — creates consistently styled controls
@@ -73,6 +106,7 @@ namespace ResolveHub.UI.Theme
         /// <summary>Creates a primary action button (teal, full-width feel).</summary>
         public static Button PrimaryButton(string text)
         {
+            int height = ComfortableButtonHeight;
             var btn = new Button
             {
                 Text            = text,
@@ -80,9 +114,11 @@ namespace ResolveHub.UI.Theme
                 ForeColor       = Color.White,
                 FlatStyle       = FlatStyle.Flat,
                 Font            = FontButton,
-                Height          = ButtonHeight,
+                Height          = height,
+                MinimumSize     = new Size(120, height),
                 Cursor          = Cursors.Hand,
                 TextAlign       = ContentAlignment.MiddleCenter,
+                Padding         = new Padding(16, 6, 16, 6),
                 UseVisualStyleBackColor = false
             };
             btn.FlatAppearance.BorderSize  = 0;
@@ -101,7 +137,8 @@ namespace ResolveHub.UI.Theme
                 ForeColor = Primary,
                 FlatStyle = FlatStyle.Flat,
                 Font      = FontButton,
-                Height    = ButtonHeight,
+                Height    = ComfortableButtonHeight,
+                MinimumSize = new Size(80, ComfortableButtonHeight),
                 Cursor    = Cursors.Hand
             };
             btn.FlatAppearance.BorderColor = Primary;
@@ -171,6 +208,62 @@ namespace ResolveHub.UI.Theme
                 _                                                  => TextLight
             };
 
+        /// <summary>
+        /// Auto-sized label. The control grows to the font instead of clipping
+        /// glyphs inside a row that is shorter than the text.
+        /// </summary>
+        public static Label TextLabel(string text, Font font, Color color)
+        {
+            return new Label
+            {
+                Text      = text,
+                Font      = font,
+                ForeColor = color,
+                AutoSize  = true,
+                BackColor = Color.Transparent,
+                UseCompatibleTextRendering = false,
+                Margin    = Padding.Empty,
+                Padding   = new Padding(0, 1, 0, 2)
+            };
+        }
+
+        /// <summary>Icon label sized to the icon font so the glyph is fully visible.</summary>
+        public static Label GlyphLabel(string glyph, float size, Color color)
+        {
+            var font = IconFont(size);
+            int box  = font.Height + 8;
+            return new Label
+            {
+                Text      = glyph,
+                Font      = font,
+                ForeColor = color,
+                AutoSize  = false,
+                Size      = new Size(box, box),
+                MinimumSize = new Size(box, box),
+                TextAlign = ContentAlignment.MiddleCenter,
+                BackColor = Color.Transparent,
+                Margin    = Padding.Empty
+            };
+        }
+
+        public static GraphicsPath RoundedRectangle(Rectangle bounds, int radius)
+        {
+            int d = Math.Max(2, radius * 2);
+            var path = new GraphicsPath();
+            if (bounds.Width <= d || bounds.Height <= d)
+            {
+                path.AddRectangle(bounds);
+                return path;
+            }
+
+            path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+            path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+            path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+            path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
         /// <summary>Returns the display label for a complaint status.</summary>
         public static string StatusLabel(ResolveHub.Core.Models.ComplaintStatus status) =>
             status switch
@@ -181,5 +274,45 @@ namespace ResolveHub.UI.Theme
                 ResolveHub.Core.Models.ComplaintStatus.Rejected   => "Rejected",
                 _                                                  => "Unknown"
             };
+    }
+
+    /// <summary>White surface with a rounded outline. Children stay inside the padding.</summary>
+    public class SurfaceCard : Panel
+    {
+        public int CornerRadius { get; set; } = AppTheme.CornerRadius;
+        public Color Accent { get; set; } = Color.Empty;
+
+        public SurfaceCard()
+        {
+            BackColor = AppTheme.Surface;
+            DoubleBuffered = true;
+            ResizeRedraw = true;
+            Padding = new Padding(1);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (Width < 2 || Height < 2) return;
+
+            using var path = AppTheme.RoundedRectangle(new Rectangle(0, 0, Width, Height), CornerRadius);
+            var previous = Region;
+            Region = new Region(path);
+            previous?.Dispose();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var rect = new Rectangle(0, 0, Width - 1, Height - 1);
+            using var path = AppTheme.RoundedRectangle(rect, CornerRadius);
+            using var pen = new Pen(AppTheme.Border);
+            e.Graphics.DrawPath(pen, path);
+
+            if (Accent == Color.Empty) return;
+            using var brush = new SolidBrush(Accent);
+            e.Graphics.FillRectangle(brush, 0, 0, Width, 4);
+        }
     }
 }
