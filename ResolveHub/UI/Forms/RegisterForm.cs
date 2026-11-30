@@ -1,9 +1,4 @@
-// =============================================================================
-// RegisterForm.cs — New Student Registration
-// Validates input, checks for duplicates, hashes passwords, persists to SQLite.
-// =============================================================================
-
-using System;
+﻿using System;
 using System.Drawing;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -14,26 +9,14 @@ using ResolveHub.UI.Theme;
 
 namespace ResolveHub.UI.Forms
 {
-    /// <summary>
-    /// A modal dialog form for new student registration.
-    /// On success, raises <see cref="RegistrationSucceeded"/> so the caller
-    /// (LoginForm) can pre-fill the email field.
-    /// </summary>
+
     public sealed class RegisterForm : Form
     {
-        // -----------------------------------------------------------------
-        // Event raised to LoginForm on success
-        // -----------------------------------------------------------------
+
         public event Action<User>? RegistrationSucceeded;
 
-        // -----------------------------------------------------------------
-        // Services
-        // -----------------------------------------------------------------
         private readonly DatabaseService _db;
 
-        // -----------------------------------------------------------------
-        // Controls
-        // -----------------------------------------------------------------
         private TextBox  _txtFullName   = null!;
         private TextBox  _txtStudentId  = null!;
         private TextBox  _txtEmail      = null!;
@@ -44,18 +27,12 @@ namespace ResolveHub.UI.Forms
         private Button   _btnRegister   = null!;
         private Label    _lblError      = null!;
 
-        // -----------------------------------------------------------------
-        // Constructor
-        // -----------------------------------------------------------------
         public RegisterForm(DatabaseService db)
         {
             _db = db ?? throw new ArgumentNullException(nameof(db));
             InitializeComponent();
         }
 
-        // -----------------------------------------------------------------
-        // Form initialisation
-        // -----------------------------------------------------------------
         private void InitializeComponent()
         {
             Text            = "Resolve Hub — Register";
@@ -83,12 +60,10 @@ namespace ResolveHub.UI.Forms
             };
             scroll.Controls.Add(layout);
 
-            // Heading
             layout.Controls.Add(HeadingLabel("Create Account"));
             layout.Controls.Add(SubLabel("Fill in your details to register"));
             layout.Controls.Add(Spacer(AppTheme.SpaceMD));
 
-            // Fields
             layout.Controls.Add(AppTheme.FieldLabel("Full Name *"));
             _txtFullName = StyledInput("Aarav Sharma");
             layout.Controls.Add(_txtFullName);
@@ -136,7 +111,6 @@ namespace ResolveHub.UI.Forms
             layout.Controls.Add(_txtConfirm);
             layout.Controls.Add(Spacer(AppTheme.SpaceMD));
 
-            // Error label
             _lblError = new Label
             {
                 Text      = "",
@@ -149,7 +123,6 @@ namespace ResolveHub.UI.Forms
             };
             layout.Controls.Add(_lblError);
 
-            // Register button
             _btnRegister = AppTheme.PrimaryButton("Create Account");
             _btnRegister.Dock   = DockStyle.Fill;
             _btnRegister.Height = AppTheme.ButtonHeight;
@@ -157,7 +130,6 @@ namespace ResolveHub.UI.Forms
             layout.Controls.Add(_btnRegister);
             layout.Controls.Add(Spacer(AppTheme.SpaceMD));
 
-            // Set each control's Dock inside layout
             foreach (Control c in layout.Controls)
             {
                 if (c is not Label { Height: <= 20 })
@@ -165,9 +137,6 @@ namespace ResolveHub.UI.Forms
             }
         }
 
-        // -----------------------------------------------------------------
-        // Register handler
-        // -----------------------------------------------------------------
         private async void BtnRegister_ClickAsync(object? sender, EventArgs e)
         {
             _lblError.Text       = "";
@@ -176,7 +145,7 @@ namespace ResolveHub.UI.Forms
 
             try
             {
-                // ── Validation ────────────────────────────────────────────
+
                 string fullName  = _txtFullName.Text.Trim();
                 string studentId = _txtStudentId.Text.Trim();
                 string email     = _txtEmail.Text.Trim().ToLower();
@@ -206,13 +175,12 @@ namespace ResolveHub.UI.Forms
                     return;
                 }
 
-                if (!email.Contains('@') || !email.Contains('.'))
+                if (!email.EndsWith(ResolveHub.Config.AppSettings.InstitutionEmailDomain, StringComparison.OrdinalIgnoreCase))
                 {
-                    ShowError("Please enter a valid email address.");
+                    ShowError("Email must be a UET address ending in @uet.edu.pk.");
                     return;
                 }
 
-                // ── Duplicate checks (async DB calls) ─────────────────────
                 bool emailExists     = await Task.Run(() => _db.EmailExists(email));
                 bool studentIdExists = await Task.Run(() => _db.StudentIdExists(studentId));
 
@@ -228,7 +196,6 @@ namespace ResolveHub.UI.Forms
                     return;
                 }
 
-                // ── Hash password and persist ─────────────────────────────
                 string hash = await Task.Run(() => SecureHasher.Hash(password));
 
                 var user = new User
@@ -245,7 +212,6 @@ namespace ResolveHub.UI.Forms
                 int newId = await Task.Run(() => _db.CreateUser(user));
                 user.Id   = newId;
 
-                // ── Notify caller and close ───────────────────────────────
                 RegistrationSucceeded?.Invoke(user);
 
                 MessageBox.Show(
@@ -267,9 +233,6 @@ namespace ResolveHub.UI.Forms
             }
         }
 
-        // -----------------------------------------------------------------
-        // Helpers
-        // -----------------------------------------------------------------
         private void ShowError(string msg) => _lblError.Text = msg;
 
         private static Label HeadingLabel(string text) => new()

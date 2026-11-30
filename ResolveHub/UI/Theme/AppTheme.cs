@@ -1,29 +1,13 @@
-// =============================================================================
-// AppTheme.cs — Centralised UI Theme / Design System
-// All colours, fonts, and spacing live here — never repeated in form code.
-// =============================================================================
-
-using System.Drawing;
+﻿using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
 namespace ResolveHub.UI.Theme
 {
-    /// <summary>
-    /// The single source of truth for all visual design tokens.
-    ///
-    /// Decision: A static theme class was chosen over resource dictionaries
-    /// (which belong to WPF) because WinForms resolves styles at code-level.
-    /// Centralising values here means a brand change touches one file only.
-    ///
-    /// Font pair: Inter (headings) + Inter (body) — single family, different weights.
-    /// Icon set:  Unicode emoji/symbols (no external icon library dependency).
-    /// </summary>
+
     public static class AppTheme
     {
-        // -----------------------------------------------------------------
-        // Colour palette (from AppSettings brand colours)
-        // -----------------------------------------------------------------
+
         public static readonly Color Primary      = ColorTranslator.FromHtml("#1A7F6E");
         public static readonly Color PrimaryDark  = ColorTranslator.FromHtml("#0D5C4E");
         public static readonly Color Secondary    = ColorTranslator.FromHtml("#0D2B27");
@@ -40,9 +24,6 @@ namespace ResolveHub.UI.Theme
         public static readonly Color InProgress   = ColorTranslator.FromHtml("#1A7F6E");
         public static readonly Color Resolved     = ColorTranslator.FromHtml("#27AE85");
 
-        // -----------------------------------------------------------------
-        // Typography — single font family, two sizes
-        // -----------------------------------------------------------------
         public static readonly Font FontHeading1  = new("Segoe UI", 22f, FontStyle.Bold);
         public static readonly Font FontHeading2  = new("Segoe UI", 16f, FontStyle.Bold);
         public static readonly Font FontHeading3  = new("Segoe UI", 13f, FontStyle.Bold);
@@ -55,10 +36,6 @@ namespace ResolveHub.UI.Theme
         public static readonly Font FontNav       = new("Segoe UI", 10f, FontStyle.Regular);
         public static readonly Font FontNavActive = new("Segoe UI", 10f, FontStyle.Bold);
 
-        /// <summary>
-        /// Segoe MDL2 Assets glyphs sit inside the em square, so they do not get
-        /// sliced in half the way colour emoji do inside a WinForms label.
-        /// </summary>
         public static readonly string IconFamily =
             Array.Exists(FontFamily.Families, f => f.Name.Equals("Segoe MDL2 Assets", StringComparison.OrdinalIgnoreCase))
                 ? "Segoe MDL2 Assets"
@@ -67,12 +44,10 @@ namespace ResolveHub.UI.Theme
         public static Font IconFont(float size) =>
             new(IconFamily, size, FontStyle.Regular, GraphicsUnit.Point);
 
-        /// <summary>Pixel height that fully contains a font, including WinForms label padding.</summary>
         public static int LineHeight(Font font, int extra = 12) => font.Height + extra;
 
         public static int ComfortableButtonHeight => Math.Max(48, FontButton.Height + 26);
 
-        // Segoe MDL2 Assets code points used by the shell.
         public const string IconHome      = "\uE80F";
         public const string IconEdit      = "\uE70F";
         public const string IconList      = "\uE8FD";
@@ -84,9 +59,6 @@ namespace ResolveHub.UI.Theme
         public const string IconContact   = "\uE77B";
         public const string IconStack     = "\uE8F1";
 
-        // -----------------------------------------------------------------
-        // Spacing / sizing constants (8-pt grid)
-        // -----------------------------------------------------------------
         public const int SpaceXS  =  4;
         public const int SpaceSM  =  8;
         public const int SpaceMD  = 16;
@@ -99,11 +71,6 @@ namespace ResolveHub.UI.Theme
         public const int ButtonHeight  = 48;
         public const int SidebarWidth  = 248;
 
-        // -----------------------------------------------------------------
-        // Factory methods — creates consistently styled controls
-        // -----------------------------------------------------------------
-
-        /// <summary>Creates a primary action button (teal, full-width feel).</summary>
         public static Button PrimaryButton(string text)
         {
             int height = ComfortableButtonHeight;
@@ -127,7 +94,6 @@ namespace ResolveHub.UI.Theme
             return btn;
         }
 
-        /// <summary>Creates a ghost / outlined button.</summary>
         public static Button GhostButton(string text)
         {
             var btn = new Button
@@ -146,7 +112,6 @@ namespace ResolveHub.UI.Theme
             return btn;
         }
 
-        /// <summary>Creates a single-line text input with consistent styling.</summary>
         public static TextBox TextInput(string placeholder = "")
         {
             var tb = new TextBox
@@ -160,7 +125,6 @@ namespace ResolveHub.UI.Theme
             return tb;
         }
 
-        /// <summary>Creates a styled ComboBox.</summary>
         public static ComboBox ComboInput()
         {
             var cb = new ComboBox
@@ -174,7 +138,6 @@ namespace ResolveHub.UI.Theme
             return cb;
         }
 
-        /// <summary>Creates a section header label.</summary>
         public static Label SectionLabel(string text)
         {
             return new Label
@@ -186,7 +149,6 @@ namespace ResolveHub.UI.Theme
             };
         }
 
-        /// <summary>Creates a field caption label.</summary>
         public static Label FieldLabel(string text)
         {
             return new Label
@@ -198,7 +160,6 @@ namespace ResolveHub.UI.Theme
             };
         }
 
-        /// <summary>Returns the colour associated with a complaint status.</summary>
         public static Color StatusColor(ResolveHub.Core.Models.ComplaintStatus status) =>
             status switch
             {
@@ -208,10 +169,6 @@ namespace ResolveHub.UI.Theme
                 _                                                  => TextLight
             };
 
-        /// <summary>
-        /// Auto-sized label. The control grows to the font instead of clipping
-        /// glyphs inside a row that is shorter than the text.
-        /// </summary>
         public static Label TextLabel(string text, Font font, Color color)
         {
             return new Label
@@ -227,7 +184,6 @@ namespace ResolveHub.UI.Theme
             };
         }
 
-        /// <summary>Icon label sized to the icon font so the glyph is fully visible.</summary>
         public static Label GlyphLabel(string glyph, float size, Color color)
         {
             var font = IconFont(size);
@@ -264,7 +220,6 @@ namespace ResolveHub.UI.Theme
             return path;
         }
 
-        /// <summary>Returns the display label for a complaint status.</summary>
         public static string StatusLabel(ResolveHub.Core.Models.ComplaintStatus status) =>
             status switch
             {
@@ -276,7 +231,6 @@ namespace ResolveHub.UI.Theme
             };
     }
 
-    /// <summary>White surface with a rounded outline. Children stay inside the padding.</summary>
     public class SurfaceCard : Panel
     {
         public int CornerRadius { get; set; } = AppTheme.CornerRadius;

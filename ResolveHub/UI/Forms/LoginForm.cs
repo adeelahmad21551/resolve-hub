@@ -1,9 +1,4 @@
-// =============================================================================
-// LoginForm.cs — Authentication Gate (Programmatic WinForms — No Designer File)
-// Responsive layout using TableLayoutPanel with percentage columns/rows.
-// =============================================================================
-
-using System;
+﻿using System;
 using System.Drawing;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -14,21 +9,12 @@ using ResolveHub.UI.Theme;
 
 namespace ResolveHub.UI.Forms
 {
-    /// <summary>
-    /// The application entry form.  Authenticates the student against the
-    /// SQLite Users table using PBKDF2 password verification.
-    /// On success it opens <see cref="StudentDashboardForm"/> and hides itself.
-    /// </summary>
+
     public sealed class LoginForm : Form
     {
-        // -----------------------------------------------------------------
-        // Services
-        // -----------------------------------------------------------------
+
         private readonly DatabaseService _db;
 
-        // -----------------------------------------------------------------
-        // Controls (declared as fields for easy event-wiring)
-        // -----------------------------------------------------------------
         private TextBox  _txtEmail    = null!;
         private TextBox  _txtPassword = null!;
         private Button   _btnLogin    = null!;
@@ -36,21 +22,15 @@ namespace ResolveHub.UI.Forms
         private CheckBox _chkShowPwd  = null!;
         private LinkLabel _lnkRegister = null!;
 
-        // -----------------------------------------------------------------
-        // Constructor
-        // -----------------------------------------------------------------
         public LoginForm(DatabaseService db)
         {
             _db = db ?? throw new ArgumentNullException(nameof(db));
             InitializeComponent();
         }
 
-        // -----------------------------------------------------------------
-        // Form initialisation
-        // -----------------------------------------------------------------
         private void InitializeComponent()
         {
-            // ── Form properties ──────────────────────────────────────────
+
             Text            = "Resolve Hub — Login";
             Size            = new Size(1000, 680);
             MinimumSize     = new Size(800, 580);
@@ -59,7 +39,6 @@ namespace ResolveHub.UI.Forms
             FormBorderStyle = FormBorderStyle.Sizable;
             DoubleBuffered  = true;
 
-            // ── Root split: left panel (brand) | right panel (form) ──────
             var root = new TableLayoutPanel
             {
                 Dock        = DockStyle.Fill,
@@ -72,18 +51,13 @@ namespace ResolveHub.UI.Forms
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             Controls.Add(root);
 
-            // ── Left: brand / hero panel ─────────────────────────────────
             var leftPanel = BuildBrandPanel();
             root.Controls.Add(leftPanel, 0, 0);
 
-            // ── Right: login form ─────────────────────────────────────────
             var rightPanel = BuildFormPanel();
             root.Controls.Add(rightPanel, 1, 0);
         }
 
-        // -----------------------------------------------------------------
-        // Brand / hero panel (left side)
-        // -----------------------------------------------------------------
         private Panel BuildBrandPanel()
         {
             var panel = new Panel
@@ -106,7 +80,6 @@ namespace ResolveHub.UI.Forms
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 20f));
             panel.Controls.Add(layout);
 
-            // Icon / logo text
             var logoLabel = new Label
             {
                 Text      = "🏫",
@@ -118,7 +91,6 @@ namespace ResolveHub.UI.Forms
             };
             layout.Controls.Add(logoLabel, 0, 0);
 
-            // App name
             var appName = new Label
             {
                 Text      = "Resolve Hub",
@@ -130,7 +102,6 @@ namespace ResolveHub.UI.Forms
             };
             layout.Controls.Add(appName, 0, 1);
 
-            // Tagline
             var tagline = new Label
             {
                 Text      = "Student Grievance\nManagement System\n\nRaise. Track.\nResolve.",
@@ -142,7 +113,6 @@ namespace ResolveHub.UI.Forms
             };
             layout.Controls.Add(tagline, 0, 2);
 
-            // Version
             var version = new Label
             {
                 Text      = $"Version {Config.AppSettings.AppVersion}",
@@ -157,9 +127,6 @@ namespace ResolveHub.UI.Forms
             return panel;
         }
 
-        // -----------------------------------------------------------------
-        // Form panel (right side)
-        // -----------------------------------------------------------------
         private Panel BuildFormPanel()
         {
             var outer = new Panel
@@ -169,7 +136,6 @@ namespace ResolveHub.UI.Forms
                 Padding   = new Padding(AppTheme.SpaceXL, 0, AppTheme.SpaceXL, 0)
             };
 
-            // Centre the card vertically using a TableLayoutPanel
             var centreLayout = new TableLayoutPanel
             {
                 Dock        = DockStyle.Fill,
@@ -182,7 +148,6 @@ namespace ResolveHub.UI.Forms
             centreLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 15f));
             outer.Controls.Add(centreLayout);
 
-            // Card
             var card = BuildCard();
             centreLayout.Controls.Add(card, 0, 1);
 
@@ -200,7 +165,6 @@ namespace ResolveHub.UI.Forms
             };
             card.Paint += PaintCardBorder;
 
-            // Layout inside card
             var layout = new TableLayoutPanel
             {
                 Dock        = DockStyle.Fill,
@@ -208,18 +172,17 @@ namespace ResolveHub.UI.Forms
                 RowCount    = 9,
                 BackColor   = Color.Transparent
             };
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));  // heading
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));  // subtitle
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));  // spacer
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));  // email label
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));  // email input
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));  // password label
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));  // password input
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));  // show pwd + error
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f)); // button + link
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             card.Controls.Add(layout);
 
-            // Heading
             var heading = new Label
             {
                 Text      = "Welcome back",
@@ -231,7 +194,6 @@ namespace ResolveHub.UI.Forms
             };
             layout.Controls.Add(heading, 0, 0);
 
-            // Sub-heading
             var sub = new Label
             {
                 Text      = "Sign in to your account",
@@ -243,10 +205,8 @@ namespace ResolveHub.UI.Forms
             };
             layout.Controls.Add(sub, 0, 1);
 
-            // Spacer row (empty)
             layout.Controls.Add(new Label { Dock = DockStyle.Fill, BackColor = Color.Transparent }, 0, 2);
 
-            // Email label + input
             var lblEmail = AppTheme.FieldLabel("Email address");
             lblEmail.Dock = DockStyle.Fill;
             layout.Controls.Add(lblEmail, 0, 3);
@@ -262,7 +222,6 @@ namespace ResolveHub.UI.Forms
             };
             layout.Controls.Add(_txtEmail, 0, 4);
 
-            // Password label + input
             var lblPwd = AppTheme.FieldLabel("Password");
             lblPwd.Dock = DockStyle.Fill;
             layout.Controls.Add(lblPwd, 0, 5);
@@ -279,7 +238,6 @@ namespace ResolveHub.UI.Forms
             };
             layout.Controls.Add(_txtPassword, 0, 6);
 
-            // Show password + error row
             var optRow = new TableLayoutPanel
             {
                 Dock        = DockStyle.Fill,
@@ -315,7 +273,6 @@ namespace ResolveHub.UI.Forms
             optRow.Controls.Add(_lblError, 1, 0);
             layout.Controls.Add(optRow, 0, 7);
 
-            // Bottom row: login button + register link
             var bottomLayout = new TableLayoutPanel
             {
                 Dock        = DockStyle.Fill,
@@ -328,16 +285,13 @@ namespace ResolveHub.UI.Forms
             bottomLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, AppTheme.ButtonHeight));
             bottomLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-            // Spacer
             bottomLayout.Controls.Add(new Label { BackColor = Color.Transparent }, 0, 0);
 
-            // Login button
             _btnLogin = AppTheme.PrimaryButton("Sign In");
             _btnLogin.Dock   = DockStyle.Fill;
             _btnLogin.Click += BtnLogin_ClickAsync;
             bottomLayout.Controls.Add(_btnLogin, 0, 1);
 
-            // Register link
             _lnkRegister = new LinkLabel
             {
                 Text      = "Don't have an account? Register here",
@@ -352,7 +306,6 @@ namespace ResolveHub.UI.Forms
 
             layout.Controls.Add(bottomLayout, 0, 8);
 
-            // Enter key submits form
             _txtPassword.KeyDown += (_, e) =>
             {
                 if (e.KeyCode == Keys.Enter) BtnLogin_ClickAsync(this, EventArgs.Empty);
@@ -361,9 +314,6 @@ namespace ResolveHub.UI.Forms
             return card;
         }
 
-        // -----------------------------------------------------------------
-        // Login handler
-        // -----------------------------------------------------------------
         private async void BtnLogin_ClickAsync(object? sender, EventArgs e)
         {
             _lblError.Text  = "";
@@ -381,7 +331,6 @@ namespace ResolveHub.UI.Forms
                     return;
                 }
 
-                // Off-load DB + crypto work to a background thread
                 User? user = await Task.Run(() => _db.FindUserByEmail(email));
 
                 if (user is null || !SecureHasher.Verify(password, user.PasswordHash))
@@ -390,9 +339,19 @@ namespace ResolveHub.UI.Forms
                     return;
                 }
 
-                // Success — open dashboard and hide login form
                 var dashboard = new StudentDashboardForm(_db, user);
-                dashboard.FormClosed += (_, _) => Close();
+                dashboard.LoggedOut += (_, _) =>
+                {
+                    _txtPassword.Text = "";
+                    _lblError.Text    = "";
+                    Show();
+                };
+                dashboard.FormClosed += (_, args) =>
+                {
+                    if (args is FormClosedEventArgs fce && fce.CloseReason != CloseReason.UserClosing)
+                        return;
+                    if (!Visible) Close();
+                };
                 dashboard.Show();
                 Hide();
             }
@@ -407,9 +366,6 @@ namespace ResolveHub.UI.Forms
             }
         }
 
-        // -----------------------------------------------------------------
-        // Open register form
-        // -----------------------------------------------------------------
         private void OpenRegisterForm()
         {
             var register = new RegisterForm(_db);
@@ -424,9 +380,6 @@ namespace ResolveHub.UI.Forms
             _txtPassword.Focus();
         }
 
-        // -----------------------------------------------------------------
-        // Helpers
-        // -----------------------------------------------------------------
         private void ShowError(string message) => _lblError.Text = message;
 
         private static void PaintCardBorder(object? sender, PaintEventArgs e)

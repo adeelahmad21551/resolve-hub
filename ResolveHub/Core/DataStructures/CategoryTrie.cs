@@ -1,43 +1,20 @@
-// =============================================================================
-// CategoryTrie.cs — Prefix Trie for Auto-Complete
-// Enables instant suggestion of categories and locations as the student types.
-// =============================================================================
-
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace ResolveHub.Core.DataStructures
 {
-    /// <summary>
-    /// A standard 26-child (lower-case alphabet) prefix trie augmented with
-    /// a wildcard child for digits and special characters (space, hyphen).
-    ///
-    /// Decision: A trie was selected over binary search on a sorted list because
-    /// auto-complete is a prefix operation — tries provide O(m) search where m
-    /// is the query length, independent of the vocabulary size.
-    /// </summary>
+    
     public class CategoryTrie
     {
-        // -----------------------------------------------------------------
-        // Internal node
-        // -----------------------------------------------------------------
         private class TrieNode
         {
             public Dictionary<char, TrieNode> Children { get; } = new();
             public bool IsEndOfWord { get; set; }
-            public string? Word { get; set; }   // full word cached at terminal node
+            public string? Word { get; set; }   
         }
 
-        // -----------------------------------------------------------------
-        // Root
-        // -----------------------------------------------------------------
         private readonly TrieNode _root = new();
 
-        // -----------------------------------------------------------------
-        // Public API
-        // -----------------------------------------------------------------
-
-        /// <summary>Inserts a word into the trie (case-insensitive).</summary>
         public void Insert(string word)
         {
             if (string.IsNullOrWhiteSpace(word)) return;
@@ -56,10 +33,6 @@ namespace ResolveHub.Core.DataStructures
             current.Word        = word;
         }
 
-        /// <summary>
-        /// Returns up to <paramref name="maxResults"/> completions for the given prefix.
-        /// O(m + k) where m is prefix length and k is the number of matches.
-        /// </summary>
         public List<string> AutoComplete(string prefix, int maxResults = 10)
         {
             var results = new List<string>();
@@ -68,20 +41,17 @@ namespace ResolveHub.Core.DataStructures
             prefix = prefix.Trim().ToLower();
             TrieNode current = _root;
 
-            // Navigate to the end of the prefix
             foreach (char ch in prefix)
             {
                 if (!current.Children.TryGetValue(ch, out TrieNode? next))
-                    return results;   // prefix not found — return empty
+                    return results;
                 current = next;
             }
 
-            // DFS from that node to collect all words under it
             CollectWords(current, results, maxResults);
             return results;
         }
 
-        /// <summary>Returns true if the exact word exists in the trie.</summary>
         public bool Contains(string word)
         {
             if (string.IsNullOrWhiteSpace(word)) return false;
@@ -95,10 +65,6 @@ namespace ResolveHub.Core.DataStructures
             }
             return current.IsEndOfWord;
         }
-
-        // -----------------------------------------------------------------
-        // Private helpers
-        // -----------------------------------------------------------------
 
         private static void CollectWords(TrieNode node, List<string> results, int maxResults)
         {

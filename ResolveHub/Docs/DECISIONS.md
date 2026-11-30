@@ -129,7 +129,25 @@ Implement a standard prefix trie with `Dictionary<char, TrieNode>` children
 ### Rationale
 - **O(m) prefix search** where m = query length, independent of vocabulary size.
 - **Dictionary children** instead of a fixed `char[26]` array — handles
-  categories with spaces, hyphens, and digits (e.g. "wi-fi", "floor 2").
+  categories with spaces, hyphens, and digits (e.g. "room maintenance", "other").
+
+---
+
+## D-011 · Category Standardization & UI Navigation Fix
+
+| Field       | Value                                                  |
+|-------------|--------------------------------------------------------|
+| **Date**    | 2026-11-14                                             |
+| **Status**  | Accepted                                               |
+| **Files**   | `StudentDashboardForm.cs`, `ComplaintEngine.cs`       |
+
+### Decision
+1. Replaced the "Wi-Fi" complaint category with "Other" in the `Categories` array and pre-seeded `CategoryTrie` so students can submit grievances beyond standard categories.
+2. Initialised bounds directly during sidebar nav button creation in `AddNavItem` instead of relying exclusively on asynchronous resize events, resolving initial text and icon clipping.
+
+### Rationale
+- Allows general complaints that fall outside plumbing, electricity, etc.
+- Prevents visual layout bugs on high-DPI or immediate first paints.
 
 ---
 
@@ -197,26 +215,49 @@ Studio Designer (`.Designer.cs` files).
 
 ---
 
-## D-010 · Seeded Demo Data
+## D-010 · Removal of Seeded Demo Data & Institution Email Domain
 
 | Field       | Value                                                  |
 |-------------|--------------------------------------------------------|
-| **Date**    | 2026-10-27                                             |
-| **Status**  | Accepted                                               |
-| **Files**   | `Data/DatabaseService.cs`                              |
+| **Date**    | 2026-11-18                                             |
+| **Status**  | Superceded / Updated                                   |
+| **Files**   | `Data/DatabaseService.cs`, `UI/Forms/RegisterForm.cs`   |
 
 ### Decision
-On first launch (empty DB), seed one student and four complaints so the UI
-is immediately demonstrable.
+Removed initial demo student and complaint auto-seeding. Registration now strictly enforces the official institutional email domain (`@uet.edu.pk`).
 
-| Field        | Value                        |
-|--------------|------------------------------|
-| Name         | Aarav Sharma                 |
-| Email        | student@resolvehub.com       |
-| Password     | Password123!                 |
-| Student ID   | 2024-CS-042                  |
-| Hostel       | Hostel B, Room 204           |
+### Rationale
+- Production readiness and realistic demonstration of the sign-up workflow.
+- Ensures all registered accounts are valid university members.
 
-> **Security note**: The demo password is documented here for development only.
-> Production deployments must use a different seed or require the admin to set
-> the initial password on first run.
+---
+
+## D-012 · Persistent Storage, Image Attachments & Enhanced Deduplication
+
+| Field       | Value                                                  |
+|-------------|--------------------------------------------------------|
+| **Date**    | 2026-11-18                                             |
+| **Status**  | Accepted                                               |
+| **Files**   | `DatabaseService.cs`, `StudentDashboardForm.cs`, `Complaint.cs` |
+
+### Decision
+1. Complaints are stored permanently in SQLite, and hydrated into `ComplaintEngine` on application startup.
+2. Cross-room deduplication within the same hostel via `CompositeKey = "{Category}:{HostelName}"`.
+3. Per-student prevention of submitting identical complaint categories for the same hostel.
+4. In-app logout feature returning the session directly to `LoginForm`.
+
+---
+
+## D-013 · Dual Image Storage (SQLite BLOB + Filesystem) & Binary Magic Byte Security
+
+| Field       | Value                                                  |
+|-------------|--------------------------------------------------------|
+| **Date**    | 2026-11-28                                             |
+| **Status**  | Accepted                                               |
+| **Files**   | `DatabaseService.cs`, `StudentDashboardForm.cs`, `Complaint.cs` |
+
+### Decision
+1. Binary magic byte inspection (`IsValidPngOrJpg`) validates the genuine file signature (PNG: `89 50 4E 47`, JPG: `FF D8 FF`) to prevent malicious or disguised file uploads.
+2. Image binary bytes are saved directly into the SQLite database as an `ImageData BLOB` column, while also keeping a copy in `%APPDATA%\ResolveHub\Uploads` with a unique GUID filename.
+3. Added an in-app image viewer dialog in the complaints table so users can inspect attached evidence directly.
+4. Thread-synchronized `DatabaseService` using an internal lock and connection state check to prevent concurrency exceptions.
