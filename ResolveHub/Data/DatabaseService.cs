@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using Microsoft.Data.Sqlite;
@@ -76,23 +76,39 @@ namespace ResolveHub.Data
                         Status          INTEGER NOT NULL DEFAULT 0,
                         StudentId       INTEGER NOT NULL REFERENCES Users(Id),
                         StudentName     TEXT    NOT NULL DEFAULT '',
+                        AssignedToId    INTEGER REFERENCES Users(Id),
+                        AssignedToName  TEXT    NOT NULL DEFAULT '',
                         ImagePath       TEXT,
                         ImageData       BLOB,
                         CreatedAt       TEXT    NOT NULL DEFAULT (datetime('now')),
                         UpdatedAt       TEXT
                     );
 
+                    CREATE TABLE IF NOT EXISTS ComplaintSupporters (
+                        ComplaintId INTEGER NOT NULL REFERENCES Complaints(Id) ON DELETE CASCADE,
+                        StudentId   INTEGER NOT NULL REFERENCES Users(Id) ON DELETE CASCADE,
+                        JoinedAt    TEXT    NOT NULL DEFAULT (datetime('now')),
+                        PRIMARY KEY (ComplaintId, StudentId)
+                    );
+
                     CREATE INDEX IF NOT EXISTS idx_complaints_student ON Complaints(StudentId);
                     CREATE INDEX IF NOT EXISTS idx_complaints_status  ON Complaints(Status);
                 ");
 
-                try
-                {
-                    ExecuteNonQuery("ALTER TABLE Complaints ADD COLUMN ImageData BLOB;");
-                }
-                catch
-                {
-                }
+                TryAddColumn("ALTER TABLE Complaints ADD COLUMN ImageData BLOB;");
+                TryAddColumn("ALTER TABLE Complaints ADD COLUMN AssignedToId INTEGER REFERENCES Users(Id);");
+                TryAddColumn("ALTER TABLE Complaints ADD COLUMN AssignedToName TEXT NOT NULL DEFAULT '';");
+            }
+        }
+
+        private void TryAddColumn(string alterSql)
+        {
+            try
+            {
+                ExecuteNonQuery(alterSql);
+            }
+            catch
+            {
             }
         }
 
@@ -101,6 +117,14 @@ namespace ResolveHub.Data
             lock (_lock)
             {
                 EnsureConnectionOpen();
+
+                if (user.Role == UserRole.FloorIncharge)
+                {
+                    int current = GetUserCountByRoleInternal(UserRole.FloorIncharge);
+                    if (current >= AppSettings.MaxFloorIncharges)
+                        throw new InvalidOperationException($"Maximum limit of {AppSettings.MaxFloorIncharges} Floor Incharges has been reached.");
+                }
+
                 ExecuteNonQuery(@"
                     INSERT INTO Users (FullName, Email, StudentId, PasswordHash, HostelName, RoomNumber, Role)
                     VALUES (@name, @email, @sid, @hash, @hostel, @room, @role);",
@@ -154,6 +178,65 @@ namespace ResolveHub.Data
             }
         }
 
+        public int GetUserCountByRole(UserRole role)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                return GetUserCountByRoleInternal(role);
+            }
+        }
+
+        private int GetUserCountByRoleInternal(UserRole role)
+        {
+            long count = (long)(ExecuteScalar(
+                "SELECT COUNT(*) FROM Users WHERE Role = @role AND IsActive = 1;",
+                new SqliteParameter("@role", (int)role)) ?? 0L);
+            return (int)count;
+        }
+
+        public int GetFloorInchargeCount() => GetUserCountByRole(UserRole.FloorIncharge);
+
+        public List<User> GetFloorIncharges()
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var cmd = CreateCommand(
+                    "SELECT * FROM Users WHERE Role = @role AND IsActive = 1 ORDER BY RoomNumber ASC, Id ASC;",
+                    new SqliteParameter("@role", (int)UserRole.FloorIncharge));
+
+                var list = new List<User>();
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read()) list.Add(MapUser(reader));
+                return list;
+            }
+        }
+
+        public bool FloorHasActiveIncharge(string floorName)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                long count = (long)(ExecuteScalar(
+                    "SELECT COUNT(*) FROM Users WHERE Role = @role AND IsActive = 1 AND LOWER(RoomNumber) = LOWER(@floor);",
+                    new SqliteParameter("@role", (int)UserRole.FloorIncharge),
+                    new SqliteParameter("@floor", floorName)) ?? 0L);
+                return count > 0;
+            }
+        }
+
+        public void DeactivateUser(int userId)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                ExecuteNonQuery(
+                    "UPDATE Users SET IsActive = 0 WHERE Id = @id;",
+                    new SqliteParameter("@id", userId));
+            }
+        }
+
         public int CreateComplaint(Complaint complaint)
         {
             lock (_lock)
@@ -162,10 +245,12 @@ namespace ResolveHub.Data
                 ExecuteNonQuery(@"
                     INSERT INTO Complaints
                         (ComplaintNumber, Title, Description, Category, HostelName, FloorName,
-                         RoomNumber, Urgency, DuplicateCount, Status, StudentId, StudentName, ImagePath, ImageData, CreatedAt)
+                         RoomNumber, Urgency, DuplicateCount, Status, StudentId, StudentName,
+                         AssignedToId, AssignedToName, ImagePath, ImageData, CreatedAt)
                     VALUES
                         (@num, @title, @desc, @cat, @hostel, @floor,
-                         @room, @urg, @dup, @stat, @sid, @sname, @imgpath, @imgdata, @created);",
+                         @room, @urg, @dup, @stat, @sid, @sname,
+                         @aid, @aname, @imgpath, @imgdata, @created);",
                     new SqliteParameter("@num",     complaint.ComplaintNumber),
                     new SqliteParameter("@title",   complaint.Title),
                     new SqliteParameter("@desc",    complaint.Description),
@@ -178,11 +263,72 @@ namespace ResolveHub.Data
                     new SqliteParameter("@stat",    (int)complaint.Status),
                     new SqliteParameter("@sid",     complaint.StudentId),
                     new SqliteParameter("@sname",   complaint.StudentName),
+                    new SqliteParameter("@aid",     (object?)complaint.AssignedToId ?? DBNull.Value),
+                    new SqliteParameter("@aname",   complaint.AssignedToName ?? ""),
                     new SqliteParameter("@imgpath", (object?)complaint.ImagePath ?? DBNull.Value),
                     new SqliteParameter("@imgdata", (object?)complaint.ImageData ?? DBNull.Value),
                     new SqliteParameter("@created", complaint.CreatedAt.ToString("o")));
 
                 return (int)(long)(ExecuteScalar("SELECT last_insert_rowid();") ?? 0L);
+            }
+        }
+
+        public bool MergeComplaintReport(int complaintId, int studentId)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+
+                long isOwner = (long)(ExecuteScalar(
+                    "SELECT COUNT(*) FROM Complaints WHERE Id = @cid AND StudentId = @sid;",
+                    new SqliteParameter("@cid", complaintId),
+                    new SqliteParameter("@sid", studentId)) ?? 0L);
+                if (isOwner > 0) return false;
+
+                long alreadyJoined = (long)(ExecuteScalar(
+                    "SELECT COUNT(*) FROM ComplaintSupporters WHERE ComplaintId = @cid AND StudentId = @sid;",
+                    new SqliteParameter("@cid", complaintId),
+                    new SqliteParameter("@sid", studentId)) ?? 0L);
+                if (alreadyJoined > 0) return false;
+
+                using var tx = _connection.BeginTransaction();
+                using (var ins = _connection.CreateCommand())
+                {
+                    ins.Transaction = tx;
+                    ins.CommandText = "INSERT INTO ComplaintSupporters (ComplaintId, StudentId) VALUES (@cid, @sid);";
+                    ins.Parameters.AddWithValue("@cid", complaintId);
+                    ins.Parameters.AddWithValue("@sid", studentId);
+                    ins.ExecuteNonQuery();
+                }
+                using (var upd = _connection.CreateCommand())
+                {
+                    upd.Transaction = tx;
+                    upd.CommandText = @"
+                        UPDATE Complaints
+                        SET DuplicateCount = DuplicateCount + 1,
+                            UpdatedAt      = datetime('now')
+                        WHERE Id = @cid;";
+                    upd.Parameters.AddWithValue("@cid", complaintId);
+                    upd.ExecuteNonQuery();
+                }
+                tx.Commit();
+                return true;
+            }
+        }
+
+        public HashSet<int> GetSupportedComplaintIds(int studentId)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var cmd = CreateCommand(
+                    "SELECT ComplaintId FROM ComplaintSupporters WHERE StudentId = @sid;",
+                    new SqliteParameter("@sid", studentId));
+
+                var set = new HashSet<int>();
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read()) set.Add(reader.GetInt32(0));
+                return set;
             }
         }
 
@@ -200,15 +346,31 @@ namespace ResolveHub.Data
             }
         }
 
+        public void UpdateComplaintStatus(int complaintId, ComplaintStatus status)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                ExecuteNonQuery(@"
+                    UPDATE Complaints
+                    SET Status    = @status,
+                        UpdatedAt = datetime('now')
+                    WHERE Id = @id;",
+                    new SqliteParameter("@status", (int)status),
+                    new SqliteParameter("@id",     complaintId));
+            }
+        }
+
         public List<Complaint> GetComplaintsByStudent(int studentId)
         {
             lock (_lock)
             {
                 EnsureConnectionOpen();
                 using var cmd = CreateCommand(@"
-                    SELECT * FROM Complaints
-                    WHERE StudentId = @sid
-                    ORDER BY CreatedAt DESC;",
+                    SELECT DISTINCT c.* FROM Complaints c
+                    LEFT JOIN ComplaintSupporters cs ON c.Id = cs.ComplaintId
+                    WHERE c.StudentId = @sid OR cs.StudentId = @sid
+                    ORDER BY c.CreatedAt DESC;",
                     new SqliteParameter("@sid", studentId));
 
                 var list = new List<Complaint>();
@@ -265,6 +427,18 @@ namespace ResolveHub.Data
                 imgData = (byte[])r.GetValue(imgDataOrd);
             }
 
+            int assignedIdOrd   = -1;
+            int assignedNameOrd = -1;
+            try { assignedIdOrd   = r.GetOrdinal("AssignedToId"); } catch { }
+            try { assignedNameOrd = r.GetOrdinal("AssignedToName"); } catch { }
+
+            int? assignedToId = (assignedIdOrd >= 0 && !r.IsDBNull(assignedIdOrd))
+                ? r.GetInt32(assignedIdOrd)
+                : null;
+            string assignedToName = (assignedNameOrd >= 0 && !r.IsDBNull(assignedNameOrd))
+                ? r.GetString(assignedNameOrd)
+                : "";
+
             return new Complaint
             {
                 Id              = r.GetInt32(r.GetOrdinal("Id")),
@@ -280,6 +454,8 @@ namespace ResolveHub.Data
                 Status          = (ComplaintStatus)r.GetInt32(r.GetOrdinal("Status")),
                 StudentId       = r.GetInt32(r.GetOrdinal("StudentId")),
                 StudentName     = r.IsDBNull(r.GetOrdinal("StudentName"))   ? "" : r.GetString(r.GetOrdinal("StudentName")),
+                AssignedToId    = assignedToId,
+                AssignedToName  = assignedToName,
                 ImagePath       = r.IsDBNull(r.GetOrdinal("ImagePath"))     ? null : r.GetString(r.GetOrdinal("ImagePath")),
                 ImageData       = imgData,
                 CreatedAt       = DateTime.Parse(r.GetString(r.GetOrdinal("CreatedAt")))

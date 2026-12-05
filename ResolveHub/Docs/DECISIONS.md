@@ -261,3 +261,37 @@ Removed initial demo student and complaint auto-seeding. Registration now strict
 2. Image binary bytes are saved directly into the SQLite database as an `ImageData BLOB` column, while also keeping a copy in `%APPDATA%\ResolveHub\Uploads` with a unique GUID filename.
 3. Added an in-app image viewer dialog in the complaints table so users can inspect attached evidence directly.
 4. Thread-synchronized `DatabaseService` using an internal lock and connection state check to prevent concurrency exceptions.
+
+
+---
+
+## D-014 · Single-Hostel Scope, Year-Prefixed Student Email & Merged Complaint Log
+
+| Field       | Value                                                  |
+|-------------|--------------------------------------------------------|
+| **Date**    | 2026-12-02                                             |
+| **Status**  | Accepted                                               |
+| **Files**   | `AppSettings.cs`, `RegisterForm.cs`, `DatabaseService.cs`, `StudentDashboardForm.cs`, `LoginForm.cs` |
+
+### Decision
+1. Locked the application to a single hostel (`AppSettings.HostelName = "Hostel A"`).
+2. Student registration emails must start with a 4-digit admission year followed by identifier characters and end with `@uet.edu.pk` (e.g., `2024cs042@uet.edu.pk`). Students admitted more than 5 years ago (`DateTime.Now.Year - year > 5`) or with future years are rejected.
+3. Added a `ComplaintSupporters` SQLite table so when a student's complaint merges with an existing complaint, the student is linked to that complaint and immediately sees it in their Dashboard and My Complaints log (persisting across logout/login).
+4. Fixed `StudentDashboardForm` initialisation order (`LoadComplaints()` before `InitializeComponent()`) so stats and logs render immediately upon login.
+5. Preserved window state/size across `LoginForm` and dashboard forms during login and sign-out, and elevated the `Sign Out` button into its own sidebar footer row.
+
+---
+
+## D-015 · Floor Incharge Dashboard & Archive of RT Features
+
+| Field       | Value                                                  |
+|-------------|--------------------------------------------------------|
+| **Date**    | 2026-12-05                                             |
+| **Status**  | Accepted                                               |
+| **Files**   | `FloorInchargeDashboardForm.cs`, `RegisterForm.cs`, `LoginForm.cs`, `DatabaseService.cs`, `Docs/RT_FEATURES_ARCHIVE.md` |
+
+### Decision
+1. Moved all Resident Tutor (RT) specific code and `RtDashboardForm.cs` into a single reference archive at `Docs/RT_FEATURES_ARCHIVE.md` until the RT milestone.
+2. Implemented `FloorInchargeDashboardForm` as the active second role (`UserRole.FloorIncharge`), routed from `LoginForm`.
+3. Added Floor Incharge registration directly in `RegisterForm.cs` with floor assignment (`Floor 1`, `Floor 2`, `Floor 3`), strictly enforcing a maximum of 3 Floor Incharges (1 per floor) in both the UI and `DatabaseService.CreateUser`.
+4. Exposed `ComplaintMaxHeap` priority ordering (`GetAllByPriority`, `PeekHighestPriority`) and `CategoryTrie` search suggestions (`Suggest`) inside `FloorInchargeDashboardForm` alongside status updates and image inspection.

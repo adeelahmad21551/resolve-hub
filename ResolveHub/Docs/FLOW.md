@@ -243,10 +243,12 @@ ResolveHub/
 │   ├── Theme/
 │   │   └── AppTheme.cs                ← Colours, fonts, control factories
 │   └── Forms/
-│       ├── LoginForm.cs               ← Auth gate
-│       ├── RegisterForm.cs            ← New student registration (@uet.edu.pk)
-│       └── StudentDashboardForm.cs    ← Main shell: sidebar, sign out, image intake & viewer
+│       ├── LoginForm.cs                  ← Auth gate + window state preservation + role routing
+│       ├── RegisterForm.cs               ← Student (@uet.edu.pk + year/5-yr check) & Floor Incharge (max 3) registration
+│       ├── StudentDashboardForm.cs       ← Student shell: sidebar, sign out, merged log, image intake
+│       └── FloorInchargeDashboardForm.cs ← Floor Incharge shell: Max-Heap queue, Trie search, status updates
 └── Docs/
-    ├── DECISIONS.md                   ← Architecture decision log
-    └── FLOW.md                        ← Execution flow & capacity analysis
+    ├── DECISIONS.md                      ← Architecture decision log
+    ├── FLOW.md                           ← Execution flow & capacity analysis
+    └── RT_FEATURES_ARCHIVE.md            ← Archived Resident Tutor (RT) features & source code
 ```

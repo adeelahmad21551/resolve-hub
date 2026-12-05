@@ -1,13 +1,11 @@
-﻿using System;
+using System;
 
 namespace ResolveHub.Core.Models
 {
-
     public enum UserRole
     {
-        Student = 0,
-        Staff   = 1,
-        Admin   = 2
+        Student       = 0,
+        FloorIncharge = 1
     }
 
     public class User

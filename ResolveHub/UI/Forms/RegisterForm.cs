@@ -1,7 +1,9 @@
-﻿using System;
+using System;
 using System.Drawing;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using ResolveHub.Config;
 using ResolveHub.Core.Models;
 using ResolveHub.Core.Security;
 using ResolveHub.Data;
@@ -9,23 +11,26 @@ using ResolveHub.UI.Theme;
 
 namespace ResolveHub.UI.Forms
 {
-
     public sealed class RegisterForm : Form
     {
-
         public event Action<User>? RegistrationSucceeded;
 
         private readonly DatabaseService _db;
 
-        private TextBox  _txtFullName   = null!;
-        private TextBox  _txtStudentId  = null!;
-        private TextBox  _txtEmail      = null!;
-        private TextBox  _txtPassword   = null!;
-        private TextBox  _txtConfirm    = null!;
-        private ComboBox _cmbHostel     = null!;
-        private TextBox  _txtRoom       = null!;
-        private Button   _btnRegister   = null!;
-        private Label    _lblError      = null!;
+        private ComboBox _cmbRole      = null!;
+        private Label    _lblIdCaption = null!;
+        private Label    _lblEmailHint = null!;
+        private Label    _lblRoomCap   = null!;
+        private TextBox  _txtFullName  = null!;
+        private TextBox  _txtStudentId = null!;
+        private TextBox  _txtEmail     = null!;
+        private TextBox  _txtPassword  = null!;
+        private TextBox  _txtConfirm   = null!;
+        private TextBox  _txtHostel    = null!;
+        private TextBox  _txtRoom      = null!;
+        private ComboBox _cmbFloor     = null!;
+        private Button   _btnRegister  = null!;
+        private Label    _lblError     = null!;
 
         public RegisterForm(DatabaseService db)
         {
@@ -36,8 +41,8 @@ namespace ResolveHub.UI.Forms
         private void InitializeComponent()
         {
             Text            = "Resolve Hub — Register";
-            Size            = new Size(560, 680);
-            MinimumSize     = new Size(500, 640);
+            Size            = new Size(560, 740);
+            MinimumSize     = new Size(500, 660);
             StartPosition   = FormStartPosition.CenterParent;
             BackColor       = AppTheme.Background;
             FormBorderStyle = FormBorderStyle.Sizable;
@@ -53,50 +58,77 @@ namespace ResolveHub.UI.Forms
 
             var layout = new TableLayoutPanel
             {
-                Dock        = DockStyle.Top,
-                ColumnCount = 1,
-                AutoSize    = true,
+                Dock         = DockStyle.Top,
+                ColumnCount  = 1,
+                AutoSize     = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink
             };
             scroll.Controls.Add(layout);
 
             layout.Controls.Add(HeadingLabel("Create Account"));
-            layout.Controls.Add(SubLabel("Fill in your details to register"));
+            layout.Controls.Add(SubLabel($"Register for {AppSettings.HostelName} grievance portal"));
             layout.Controls.Add(Spacer(AppTheme.SpaceMD));
 
+            layout.Controls.Add(AppTheme.FieldLabel("Account Type *"));
+            _cmbRole = new ComboBox
+            {
+                Dock          = DockStyle.Fill,
+                Font          = AppTheme.FontBody,
+                BackColor     = AppTheme.Surface,
+                ForeColor     = AppTheme.TextDark,
+                FlatStyle     = FlatStyle.Flat,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            _cmbRole.Items.AddRange(["Student", "Floor Incharge"]);
+            _cmbRole.SelectedIndex = 0;
+            _cmbRole.SelectedIndexChanged += (_, _) => UpdateRoleFields();
+            layout.Controls.Add(_cmbRole);
+            layout.Controls.Add(Spacer(AppTheme.SpaceSM));
+
             layout.Controls.Add(AppTheme.FieldLabel("Full Name *"));
-            _txtFullName = StyledInput("Aarav Sharma");
+            _txtFullName = StyledInput("e.g. Adeel Ahmad");
             layout.Controls.Add(_txtFullName);
             layout.Controls.Add(Spacer(AppTheme.SpaceSM));
 
-            layout.Controls.Add(AppTheme.FieldLabel("Student ID *"));
+            _lblIdCaption = AppTheme.FieldLabel("Student ID *");
+            layout.Controls.Add(_lblIdCaption);
             _txtStudentId = StyledInput("2024-CS-042");
             layout.Controls.Add(_txtStudentId);
             layout.Controls.Add(Spacer(AppTheme.SpaceSM));
 
-            layout.Controls.Add(AppTheme.FieldLabel("Email Address *"));
-            _txtEmail = StyledInput("your.email@university.edu");
+            int minYear = DateTime.Now.Year - AppSettings.MaxStudentAgeYears;
+            _lblEmailHint = AppTheme.FieldLabel($"UET Email * (must start with year {minYear}–{DateTime.Now.Year})");
+            layout.Controls.Add(_lblEmailHint);
+            _txtEmail = StyledInput($"{DateTime.Now.Year}cs042@uet.edu.pk");
             layout.Controls.Add(_txtEmail);
             layout.Controls.Add(Spacer(AppTheme.SpaceSM));
 
-            layout.Controls.Add(AppTheme.FieldLabel("Hostel"));
-            _cmbHostel = new ComboBox
-            {
-                Dock      = DockStyle.Fill,
-                Font      = AppTheme.FontBody,
-                BackColor = AppTheme.Surface,
-                ForeColor = AppTheme.TextDark,
-                FlatStyle = FlatStyle.Flat,
-                DropDownStyle = ComboBoxStyle.DropDownList
-            };
-            _cmbHostel.Items.AddRange(["Hostel A", "Hostel B", "Hostel C", "Hostel D", "Girls Hostel 1", "Girls Hostel 2"]);
-            _cmbHostel.SelectedIndex = 0;
-            layout.Controls.Add(_cmbHostel);
+            layout.Controls.Add(AppTheme.FieldLabel("Hostel (Single Hostel System)"));
+            _txtHostel = StyledInput(AppSettings.HostelName);
+            _txtHostel.Text      = AppSettings.HostelName;
+            _txtHostel.ReadOnly  = true;
+            _txtHostel.BackColor = ColorTranslator.FromHtml("#E9EFEA");
+            layout.Controls.Add(_txtHostel);
             layout.Controls.Add(Spacer(AppTheme.SpaceSM));
 
-            layout.Controls.Add(AppTheme.FieldLabel("Room Number"));
+            _lblRoomCap = AppTheme.FieldLabel("Room Number *");
+            layout.Controls.Add(_lblRoomCap);
             _txtRoom = StyledInput("e.g. 204");
             layout.Controls.Add(_txtRoom);
+
+            _cmbFloor = new ComboBox
+            {
+                Dock          = DockStyle.Fill,
+                Font          = AppTheme.FontBody,
+                BackColor     = AppTheme.Surface,
+                ForeColor     = AppTheme.TextDark,
+                FlatStyle     = FlatStyle.Flat,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Visible       = false
+            };
+            _cmbFloor.Items.AddRange(AppSettings.Floors);
+            _cmbFloor.SelectedIndex = 0;
+            layout.Controls.Add(_cmbFloor);
             layout.Controls.Add(Spacer(AppTheme.SpaceSM));
 
             layout.Controls.Add(AppTheme.FieldLabel("Password *"));
@@ -118,7 +150,7 @@ namespace ResolveHub.UI.Forms
                 ForeColor = AppTheme.Danger,
                 Dock      = DockStyle.Fill,
                 AutoSize  = false,
-                Height    = 40,
+                Height    = 44,
                 TextAlign = ContentAlignment.MiddleLeft
             };
             layout.Controls.Add(_lblError);
@@ -137,6 +169,33 @@ namespace ResolveHub.UI.Forms
             }
         }
 
+        private void UpdateRoleFields()
+        {
+            bool isIncharge = _cmbRole.SelectedIndex == 1;
+            int minYear = DateTime.Now.Year - AppSettings.MaxStudentAgeYears;
+
+            if (isIncharge)
+            {
+                _lblIdCaption.Text            = "Staff / Incharge ID *";
+                _txtStudentId.PlaceholderText = "FI-01";
+                _lblEmailHint.Text            = $"UET Email * (must end with {AppSettings.InstitutionEmailDomain})";
+                _txtEmail.PlaceholderText     = "incharge1@uet.edu.pk";
+                _lblRoomCap.Text              = $"Assigned Floor * (Max {AppSettings.MaxFloorIncharges} Incharges)";
+                _txtRoom.Visible              = false;
+                _cmbFloor.Visible             = true;
+            }
+            else
+            {
+                _lblIdCaption.Text            = "Student ID *";
+                _txtStudentId.PlaceholderText = "2024-CS-042";
+                _lblEmailHint.Text            = $"UET Email * (must start with year {minYear}–{DateTime.Now.Year})";
+                _txtEmail.PlaceholderText     = $"{DateTime.Now.Year}cs042@uet.edu.pk";
+                _lblRoomCap.Text              = "Room Number *";
+                _cmbFloor.Visible             = false;
+                _txtRoom.Visible              = true;
+            }
+        }
+
         private async void BtnRegister_ClickAsync(object? sender, EventArgs e)
         {
             _lblError.Text       = "";
@@ -145,19 +204,23 @@ namespace ResolveHub.UI.Forms
 
             try
             {
-
+                bool isIncharge  = _cmbRole.SelectedIndex == 1;
+                var  role        = isIncharge ? UserRole.FloorIncharge : UserRole.Student;
                 string fullName  = _txtFullName.Text.Trim();
                 string studentId = _txtStudentId.Text.Trim();
-                string email     = _txtEmail.Text.Trim().ToLower();
-                string hostel    = _cmbHostel.SelectedItem?.ToString() ?? "";
-                string room      = _txtRoom.Text.Trim();
+                string email     = _txtEmail.Text.Trim().ToLowerInvariant();
+                string hostel    = AppSettings.HostelName;
+                string room      = isIncharge
+                    ? (_cmbFloor.SelectedItem?.ToString() ?? "Floor 1")
+                    : _txtRoom.Text.Trim();
                 string password  = _txtPassword.Text;
                 string confirm   = _txtConfirm.Text;
 
                 if (string.IsNullOrWhiteSpace(fullName) ||
                     string.IsNullOrWhiteSpace(studentId) ||
-                    string.IsNullOrWhiteSpace(email)     ||
-                    string.IsNullOrWhiteSpace(password))
+                    string.IsNullOrWhiteSpace(email) ||
+                    string.IsNullOrWhiteSpace(password) ||
+                    (!isIncharge && string.IsNullOrWhiteSpace(room)))
                 {
                     ShowError("Please fill in all required fields (marked with *).");
                     return;
@@ -175,10 +238,52 @@ namespace ResolveHub.UI.Forms
                     return;
                 }
 
-                if (!email.EndsWith(ResolveHub.Config.AppSettings.InstitutionEmailDomain, StringComparison.OrdinalIgnoreCase))
+                if (!email.EndsWith(AppSettings.InstitutionEmailDomain, StringComparison.OrdinalIgnoreCase))
                 {
-                    ShowError("Email must be a UET address ending in @uet.edu.pk.");
+                    ShowError($"Email must be a UET address ending in {AppSettings.InstitutionEmailDomain}.");
                     return;
+                }
+
+                if (!isIncharge)
+                {
+                    string localPart = email[..^AppSettings.InstitutionEmailDomain.Length];
+                    var match = Regex.Match(localPart, @"^(\d{4})([a-z0-9._-]+)$");
+                    if (!match.Success)
+                    {
+                        ShowError("Student email must start with a 4-digit year (e.g. 2024cs042@uet.edu.pk).");
+                        return;
+                    }
+
+                    int admissionYear = int.Parse(match.Groups[1].Value);
+                    int currentYear   = DateTime.Now.Year;
+
+                    if (admissionYear > currentYear)
+                    {
+                        ShowError($"Admission year ({admissionYear}) cannot be in the future.");
+                        return;
+                    }
+
+                    if (currentYear - admissionYear > AppSettings.MaxStudentAgeYears)
+                    {
+                        ShowError($"Students admitted more than {AppSettings.MaxStudentAgeYears} years ago (before {currentYear - AppSettings.MaxStudentAgeYears}) cannot register.");
+                        return;
+                    }
+                }
+                else
+                {
+                    int inchargeCount = await Task.Run(() => _db.GetFloorInchargeCount());
+                    if (inchargeCount >= AppSettings.MaxFloorIncharges)
+                    {
+                        ShowError($"Maximum limit of {AppSettings.MaxFloorIncharges} Floor Incharges reached for {AppSettings.HostelName}.");
+                        return;
+                    }
+
+                    bool floorTaken = await Task.Run(() => _db.FloorHasActiveIncharge(room));
+                    if (floorTaken)
+                    {
+                        ShowError($"{room} already has a registered Floor Incharge.");
+                        return;
+                    }
                 }
 
                 bool emailExists     = await Task.Run(() => _db.EmailExists(email));
@@ -192,7 +297,7 @@ namespace ResolveHub.UI.Forms
 
                 if (studentIdExists)
                 {
-                    ShowError("This Student ID is already registered.");
+                    ShowError(isIncharge ? "This Staff / Incharge ID is already registered." : "This Student ID is already registered.");
                     return;
                 }
 
@@ -206,7 +311,7 @@ namespace ResolveHub.UI.Forms
                     PasswordHash = hash,
                     HostelName   = hostel,
                     RoomNumber   = room,
-                    Role         = UserRole.Student
+                    Role         = role
                 };
 
                 int newId = await Task.Run(() => _db.CreateUser(user));

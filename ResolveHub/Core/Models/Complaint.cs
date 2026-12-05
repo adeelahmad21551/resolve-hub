@@ -40,11 +40,11 @@ namespace ResolveHub.Core.Models
         public DateTime        CreatedAt { get; set; } = DateTime.UtcNow;
         public DateTime?       UpdatedAt { get; set; }
 
-        public int    StudentId   { get; set; }
-        public string StudentName { get; set; } = string.Empty;
+        public int    StudentId      { get; set; }
+        public string StudentName    { get; set; } = string.Empty;
+        public int?   AssignedToId   { get; set; }
+        public string AssignedToName { get; set; } = string.Empty;
 
-        // Key: category + hostel only — merges complaints of the same type
-        // from ANY room in the same hostel (cross-room duplicate detection).
         public string CompositeKey =>
             $"{Category.Trim().ToLower()}:{HostelName.Trim().ToLower()}";
 

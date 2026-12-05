@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 
 namespace ResolveHub.Config
@@ -8,7 +8,12 @@ namespace ResolveHub.Config
         public const string AppName    = "Resolve Hub";
         public const string AppVersion = "1.0.0";
 
+        public const string HostelName             = "Hostel A";
         public const string InstitutionEmailDomain = "@uet.edu.pk";
+        public const int    MaxStudentAgeYears     = 5;
+        public const int    MaxFloorIncharges      = 3;
+
+        public static readonly string[] Floors = ["Floor 1", "Floor 2", "Floor 3"];
 
         public const string PrimaryColorHex   = "#1A7F6E";
         public const string SecondaryColorHex = "#0D2B27";

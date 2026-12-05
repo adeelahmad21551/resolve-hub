@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -218,7 +218,7 @@ namespace ResolveHub.UI.Forms
                 BackColor   = AppTheme.Background,
                 ForeColor   = AppTheme.TextDark,
                 BorderStyle = BorderStyle.FixedSingle,
-                PlaceholderText = "student@resolvehub.com"
+                PlaceholderText = "2024cs042@uet.edu.pk"
             };
             layout.Controls.Add(_txtEmail, 0, 4);
 
@@ -339,21 +339,11 @@ namespace ResolveHub.UI.Forms
                     return;
                 }
 
-                var dashboard = new StudentDashboardForm(_db, user);
-                dashboard.LoggedOut += (_, _) =>
-                {
-                    _txtPassword.Text = "";
-                    _lblError.Text    = "";
-                    Show();
-                };
-                dashboard.FormClosed += (_, args) =>
-                {
-                    if (args is FormClosedEventArgs fce && fce.CloseReason != CloseReason.UserClosing)
-                        return;
-                    if (!Visible) Close();
-                };
-                dashboard.Show();
-                Hide();
+                Form dashboard = user.Role == UserRole.FloorIncharge
+                    ? new FloorInchargeDashboardForm(_db, user)
+                    : new StudentDashboardForm(_db, user);
+
+                LaunchDashboard(dashboard);
             }
             catch (Exception ex)
             {
@@ -364,6 +354,50 @@ namespace ResolveHub.UI.Forms
                 _btnLogin.Enabled = true;
                 _btnLogin.Text    = "Sign In";
             }
+        }
+
+        private void LaunchDashboard(Form dashboard)
+        {
+            if (WindowState == FormWindowState.Maximized)
+            {
+                dashboard.WindowState = FormWindowState.Maximized;
+            }
+            else if (WindowState == FormWindowState.Normal && (Width > 1000 || Height > 680))
+            {
+                dashboard.StartPosition = FormStartPosition.Manual;
+                int w = Math.Max(dashboard.Size.Width, Width);
+                int h = Math.Max(dashboard.Size.Height, Height);
+                dashboard.Bounds = new Rectangle(Location.X, Location.Y, w, h);
+            }
+
+            void OnLoggedOut(object? s, EventArgs e)
+            {
+                if (dashboard.WindowState == FormWindowState.Maximized)
+                {
+                    WindowState = FormWindowState.Maximized;
+                }
+                else if (dashboard.WindowState == FormWindowState.Normal)
+                {
+                    WindowState = FormWindowState.Normal;
+                    Bounds = dashboard.Bounds;
+                }
+                _txtPassword.Text = "";
+                _lblError.Text    = "";
+                Show();
+            }
+
+            if (dashboard is StudentDashboardForm sd) sd.LoggedOut += OnLoggedOut;
+            else if (dashboard is FloorInchargeDashboardForm fd) fd.LoggedOut += OnLoggedOut;
+
+            dashboard.FormClosed += (_, args) =>
+            {
+                if (args is FormClosedEventArgs fce && fce.CloseReason != CloseReason.UserClosing)
+                    return;
+                if (!Visible) Close();
+            };
+
+            dashboard.Show();
+            Hide();
         }
 
         private void OpenRegisterForm()

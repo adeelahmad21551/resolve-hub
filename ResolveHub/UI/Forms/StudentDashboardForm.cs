@@ -50,8 +50,8 @@ namespace ResolveHub.UI.Forms
             _db          = db   ?? throw new ArgumentNullException(nameof(db));
             _currentUser = user ?? throw new ArgumentNullException(nameof(user));
             _statusFont  = new Font(AppTheme.FontBody, FontStyle.Bold);
-            InitializeComponent();
             LoadComplaints();
+            InitializeComponent();
             _server.Start();
         }
 
@@ -110,19 +110,21 @@ namespace ResolveHub.UI.Forms
         {
             var sidebar = new Panel { Dock = DockStyle.Fill, BackColor = AppTheme.Secondary };
 
-            int brandH = Math.Max(100, AppTheme.LineHeight(AppTheme.FontHeading3, 52));
-            int userH  = AppTheme.LineHeight(AppTheme.FontNavActive, 8)
-                       + AppTheme.LineHeight(AppTheme.FontCaption, 8) + 56;
+            int brandH  = Math.Max(100, AppTheme.LineHeight(AppTheme.FontHeading3, 52));
+            int logoutH = 46;
+            int userH   = AppTheme.LineHeight(AppTheme.FontNavActive, 6)
+                        + AppTheme.LineHeight(AppTheme.FontCaption, 6) + 32;
 
             var layout = new TableLayoutPanel
             {
                 Dock        = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount    = 3,
+                RowCount    = 4,
                 BackColor   = Color.Transparent
             };
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, brandH));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, logoutH));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, userH));
             sidebar.Controls.Add(layout);
 
@@ -143,7 +145,8 @@ namespace ResolveHub.UI.Forms
             _navNotifications = AddNavItem(nav, AppTheme.IconBell, "Notifications",    ShowNotifications);
             layout.Controls.Add(nav, 0, 1);
 
-            layout.Controls.Add(BuildUserBlock(), 0, 2);
+            layout.Controls.Add(BuildLogoutBlock(), 0, 2);
+            layout.Controls.Add(BuildUserBlock(), 0, 3);
             return sidebar;
         }
 
@@ -179,45 +182,54 @@ namespace ResolveHub.UI.Forms
             return brand;
         }
 
+        private Panel BuildLogoutBlock()
+        {
+            var wrap = new Panel
+            {
+                Dock      = DockStyle.Fill,
+                BackColor = Color.Transparent,
+                Padding   = new Padding(12, 4, 12, 6)
+            };
+            var logoutBtn = new Button
+            {
+                Dock      = DockStyle.Fill,
+                Text      = "⏻  Sign Out",
+                Font      = AppTheme.FontBody,
+                ForeColor = ColorTranslator.FromHtml("#D8EEE9"),
+                BackColor = ColorTranslator.FromHtml("#143933"),
+                FlatStyle = FlatStyle.Flat,
+                Cursor    = Cursors.Hand,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding   = new Padding(10, 0, 10, 0)
+            };
+            logoutBtn.FlatAppearance.BorderSize         = 0;
+            logoutBtn.FlatAppearance.MouseOverBackColor = AppTheme.Primary;
+            logoutBtn.Click += (_, _) => PerformLogout();
+            wrap.Controls.Add(logoutBtn);
+            return wrap;
+        }
+
         private Panel BuildUserBlock()
         {
             var userPanel = new Panel
             {
                 Dock      = DockStyle.Fill,
                 BackColor = AppTheme.PrimaryDark,
-                Padding   = new Padding(20, 12, 16, 12)
+                Padding   = new Padding(20, 10, 16, 10)
             };
             var name = AppTheme.TextLabel(_currentUser.FullName, AppTheme.FontNavActive, Color.White);
             var id   = AppTheme.TextLabel($"ID  {_currentUser.StudentId}", AppTheme.FontCaption,
                            ColorTranslator.FromHtml("#B7D9D1"));
 
-            var logoutBtn = new Button
-            {
-                Text      = "⏻  Sign Out",
-                Font      = AppTheme.FontBodySmall,
-                ForeColor = ColorTranslator.FromHtml("#B7D9D1"),
-                BackColor = Color.Transparent,
-                FlatStyle = FlatStyle.Flat,
-                Cursor    = Cursors.Hand,
-                TextAlign = ContentAlignment.MiddleLeft,
-                Height    = 28
-            };
-            logoutBtn.FlatAppearance.BorderSize         = 0;
-            logoutBtn.FlatAppearance.MouseOverBackColor = ColorTranslator.FromHtml("#163E38");
-            logoutBtn.Click += (_, _) => PerformLogout();
-
             userPanel.Controls.Add(name);
             userPanel.Controls.Add(id);
-            userPanel.Controls.Add(logoutBtn);
             userPanel.Resize += (_, _) =>
             {
                 var area = userPanel.DisplayRectangle;
-                name.MaximumSize      = new Size(area.Width, 0);
-                id.MaximumSize        = new Size(area.Width, 0);
-                logoutBtn.Width       = area.Width;
-                name.Location         = new Point(area.Left, area.Top);
-                id.Location           = new Point(area.Left, name.Bottom + 2);
-                logoutBtn.Location    = new Point(area.Left, id.Bottom + 8);
+                name.MaximumSize = new Size(area.Width, 0);
+                id.MaximumSize   = new Size(area.Width, 0);
+                name.Location    = new Point(area.Left, area.Top);
+                id.Location      = new Point(area.Left, name.Bottom + 2);
             };
             return userPanel;
         }
@@ -967,16 +979,17 @@ namespace ResolveHub.UI.Forms
             grid.ColumnHeadersDefaultCellStyle.Alignment        = DataGridViewContentAlignment.MiddleLeft;
             grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
 
-            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "colId",     HeaderText = "Complaint ID", FillWeight = 16 });
-            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "colTitle",  HeaderText = "Title",        FillWeight = 28 });
-            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "colCat",    HeaderText = "Category",     FillWeight = 18 });
-            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "colDate",   HeaderText = "Date",         FillWeight = 14 });
-            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "colStatus", HeaderText = "Status",       FillWeight = 12 });
-            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "colImg",    HeaderText = "Attachment",   FillWeight = 12 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "colId",      HeaderText = "Complaint ID", FillWeight = 14 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "colTitle",   HeaderText = "Title",        FillWeight = 26 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "colCat",     HeaderText = "Category",     FillWeight = 16 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "colReports", HeaderText = "Reports",      FillWeight = 10 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "colDate",    HeaderText = "Date",         FillWeight = 13 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "colStatus",  HeaderText = "Status",       FillWeight = 11 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "colImg",     HeaderText = "Attachment",   FillWeight = 10 });
 
             grid.CellFormatting += (_, e) =>
             {
-                if (e.ColumnIndex == 4 && e.RowIndex >= 0 && e.Value is string status && e.CellStyle is not null)
+                if (e.ColumnIndex == 5 && e.RowIndex >= 0 && e.Value is string status && e.CellStyle is not null)
                 {
                     e.CellStyle.Font      = _statusFont;
                     e.CellStyle.ForeColor = status switch
@@ -989,7 +1002,7 @@ namespace ResolveHub.UI.Forms
                     };
                 }
 
-                if (e.ColumnIndex == 5 && e.RowIndex >= 0 && e.Value is string imgText && e.CellStyle is not null)
+                if (e.ColumnIndex == 6 && e.RowIndex >= 0 && e.Value is string imgText && e.CellStyle is not null)
                 {
                     if (imgText.Contains("View"))
                     {
@@ -1005,7 +1018,7 @@ namespace ResolveHub.UI.Forms
 
             grid.CellClick += (_, e) =>
             {
-                if (e.RowIndex >= 0 && e.ColumnIndex == 5)
+                if (e.RowIndex >= 0 && e.ColumnIndex == 6)
                 {
                     string id = grid.Rows[e.RowIndex].Cells[0].Value?.ToString() ?? "";
                     var comp = _complaints.FirstOrDefault(c => c.ComplaintNumber == id);
@@ -1108,8 +1121,9 @@ namespace ResolveHub.UI.Forms
             foreach (var c in allComplaints)
                 _engine.Ingest(c);
 
+            var supportedIds = _db.GetSupportedComplaintIds(_currentUser.Id);
             _complaints = allComplaints
-                .Where(c => c.StudentId == _currentUser.Id)
+                .Where(c => c.StudentId == _currentUser.Id || supportedIds.Contains(c.Id))
                 .OrderByDescending(c => c.CreatedAt)
                 .ToList();
         }
@@ -1195,14 +1209,19 @@ namespace ResolveHub.UI.Forms
 
                 if (!isNew)
                 {
-                    _db.IncrementDuplicateCount(existing.Id);
+                    _db.MergeComplaintReport(existing.Id, _currentUser.Id);
+                    if (!_complaints.Any(c => c.Id == existing.Id))
+                        _complaints.Insert(0, existing);
+
                     MessageBox.Show(
                         $"A complaint for \"{category}\" in {_currentUser.HostelName} was already filed\n" +
                         $"by another student ({existing.ComplaintNumber}).\n\n" +
-                        $"Your report has been merged and its priority boosted.\n" +
-                        $"Total reports for this issue: {existing.DuplicateCount + 1}",
+                        $"Your report has been merged into it, added to your complaint log, and its priority boosted.\n" +
+                        $"Total reports for this issue: {1 + existing.DuplicateCount}",
                         "Merged with Existing Complaint",
                         MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+                    Go(_navComplaints, ShowMyComplaints);
                     return;
                 }
 
@@ -1270,10 +1289,12 @@ namespace ResolveHub.UI.Forms
 
             foreach (var c in rows)
             {
+                string reports = c.DuplicateCount > 0 ? $"{1 + c.DuplicateCount} (Merged)" : "1";
                 grid.Rows.Add(
                     c.ComplaintNumber,
                     c.Title,
                     c.Category,
+                    reports,
                     c.CreatedAt.ToLocalTime().ToString("dd MMM yyyy"),
                     AppTheme.StatusLabel(c.Status),
                     (c.ImageData != null || !string.IsNullOrEmpty(c.ImagePath)) ? "🖼️ View" : "—");
