@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using Microsoft.Data.Sqlite;
 using ResolveHub.Core.Models;
@@ -13,15 +14,15 @@ namespace ResolveHub.Data
         private readonly object _lock = new();
         private bool _disposed;
 
-        public DatabaseService()
+        public DatabaseService(string? dbPath = null)
         {
-            string dbPath = AppSettings.DatabasePath;
-            Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
+            string resolvedPath = dbPath ?? AppSettings.DatabasePath;
+            Directory.CreateDirectory(Path.GetDirectoryName(resolvedPath)!);
             Directory.CreateDirectory(AppSettings.UploadsDirectory);
 
             string connectionString = new SqliteConnectionStringBuilder
             {
-                DataSource = dbPath,
+                DataSource = resolvedPath,
                 Mode       = SqliteOpenMode.ReadWriteCreate,
                 Cache      = SqliteCacheMode.Shared
             }.ToString();
@@ -91,8 +92,20 @@ namespace ResolveHub.Data
                         PRIMARY KEY (ComplaintId, StudentId)
                     );
 
+                    CREATE TABLE IF NOT EXISTS ComplaintRemarks (
+                        Id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                        ComplaintId    INTEGER NOT NULL REFERENCES Complaints(Id) ON DELETE CASCADE,
+                        AuthorId       INTEGER NOT NULL REFERENCES Users(Id),
+                        AuthorName     TEXT    NOT NULL DEFAULT '',
+                        AuthorRole     TEXT    NOT NULL DEFAULT '',
+                        Remark         TEXT    NOT NULL,
+                        StatusSnapshot INTEGER,
+                        CreatedAt      TEXT    NOT NULL DEFAULT (datetime('now'))
+                    );
+
                     CREATE INDEX IF NOT EXISTS idx_complaints_student ON Complaints(StudentId);
                     CREATE INDEX IF NOT EXISTS idx_complaints_status  ON Complaints(Status);
+                    CREATE INDEX IF NOT EXISTS idx_remarks_complaint  ON ComplaintRemarks(ComplaintId);
                 ");
 
                 TryAddColumn("ALTER TABLE Complaints ADD COLUMN ImageData BLOB;");
@@ -123,6 +136,12 @@ namespace ResolveHub.Data
                     int current = GetUserCountByRoleInternal(UserRole.FloorIncharge);
                     if (current >= AppSettings.MaxFloorIncharges)
                         throw new InvalidOperationException($"Maximum limit of {AppSettings.MaxFloorIncharges} Floor Incharges has been reached.");
+                }
+                else if (user.Role == UserRole.ResidentTutor)
+                {
+                    int current = GetUserCountByRoleInternal(UserRole.ResidentTutor);
+                    if (current >= AppSettings.MaxResidentTutors)
+                        throw new InvalidOperationException($"Maximum limit of {AppSettings.MaxResidentTutors} Resident Tutor(s) has been reached.");
                 }
 
                 ExecuteNonQuery(@"
@@ -196,6 +215,21 @@ namespace ResolveHub.Data
         }
 
         public int GetFloorInchargeCount() => GetUserCountByRole(UserRole.FloorIncharge);
+
+        public int GetResidentTutorCount() => GetUserCountByRole(UserRole.ResidentTutor);
+
+        public bool HostelHasActiveResidentTutor(string hostelName)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                long count = (long)(ExecuteScalar(
+                    "SELECT COUNT(*) FROM Users WHERE Role = @role AND IsActive = 1 AND LOWER(HostelName) = LOWER(@hostel);",
+                    new SqliteParameter("@role", (int)UserRole.ResidentTutor),
+                    new SqliteParameter("@hostel", hostelName)) ?? 0L);
+                return count > 0;
+            }
+        }
 
         public List<User> GetFloorIncharges()
         {
@@ -393,6 +427,312 @@ namespace ResolveHub.Data
             }
         }
 
+        public List<Complaint> GetComplaintsForHostel(string hostelName)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var cmd = CreateCommand(
+                    "SELECT * FROM Complaints WHERE LOWER(HostelName) = LOWER(@hostel) ORDER BY CreatedAt DESC;",
+                    new SqliteParameter("@hostel", hostelName));
+                var list = new List<Complaint>();
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read()) list.Add(MapComplaint(reader));
+                return list;
+            }
+        }
+
+        public void AssignComplaintToUser(int complaintId, int assigneeId, string assigneeName, string assigneeRole)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var tx = _connection.BeginTransaction();
+
+                ComplaintStatus? currentStatus = null;
+                using (var statusCmd = _connection.CreateCommand())
+                {
+                    statusCmd.Transaction = tx;
+                    statusCmd.CommandText = "SELECT Status FROM Complaints WHERE Id = @cid;";
+                    statusCmd.Parameters.AddWithValue("@cid", complaintId);
+                    var raw = statusCmd.ExecuteScalar();
+                    if (raw != null && raw != DBNull.Value)
+                        currentStatus = (ComplaintStatus)(long)raw;
+                }
+
+                using (var upd = _connection.CreateCommand())
+                {
+                    upd.Transaction = tx;
+                    upd.CommandText = @"
+                        UPDATE Complaints
+                        SET AssignedToId   = @aid,
+                            AssignedToName = @aname,
+                            UpdatedAt      = datetime('now')
+                        WHERE Id = @cid;";
+                    upd.Parameters.AddWithValue("@aid", assigneeId);
+                    upd.Parameters.AddWithValue("@aname", assigneeName);
+                    upd.Parameters.AddWithValue("@cid", complaintId);
+                    upd.ExecuteNonQuery();
+                }
+
+                InsertRemarkInternal(
+                    tx,
+                    complaintId,
+                    assigneeId,
+                    assigneeName,
+                    assigneeRole,
+                    $"Assigned complaint to {assigneeRole} ({assigneeName}).",
+                    currentStatus);
+
+                tx.Commit();
+            }
+        }
+
+        public void UpdateComplaintWithRemark(
+            int complaintId,
+            ComplaintStatus newStatus,
+            int authorId,
+            string authorName,
+            string authorRole,
+            string? remark,
+            bool assignIfUnassigned = false)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var tx = _connection.BeginTransaction();
+
+                using (var upd = _connection.CreateCommand())
+                {
+                    upd.Transaction = tx;
+                    upd.CommandText = assignIfUnassigned
+                        ? @"
+                            UPDATE Complaints
+                            SET Status         = @status,
+                                AssignedToId   = COALESCE(AssignedToId, @aid),
+                                AssignedToName = CASE WHEN AssignedToId IS NULL THEN @aname ELSE AssignedToName END,
+                                UpdatedAt      = datetime('now')
+                            WHERE Id = @cid;"
+                        : @"
+                            UPDATE Complaints
+                            SET Status    = @status,
+                                UpdatedAt = datetime('now')
+                            WHERE Id = @cid;";
+                    upd.Parameters.AddWithValue("@status", (int)newStatus);
+                    upd.Parameters.AddWithValue("@cid", complaintId);
+                    if (assignIfUnassigned)
+                    {
+                        upd.Parameters.AddWithValue("@aid", authorId);
+                        upd.Parameters.AddWithValue("@aname", authorName);
+                    }
+                    upd.ExecuteNonQuery();
+                }
+
+                string statusText = newStatus switch
+                {
+                    ComplaintStatus.Pending    => "Pending",
+                    ComplaintStatus.InProgress => "In Progress",
+                    ComplaintStatus.Resolved   => "Resolved",
+                    ComplaintStatus.Rejected   => "Rejected",
+                    _                          => newStatus.ToString()
+                };
+
+                string entryText = string.IsNullOrWhiteSpace(remark)
+                    ? $"Status updated to {statusText}."
+                    : $"[{statusText}] {remark.Trim()}";
+
+                InsertRemarkInternal(tx, complaintId, authorId, authorName, authorRole, entryText, newStatus);
+                tx.Commit();
+            }
+        }
+
+        public void AddComplaintRemark(
+            int complaintId,
+            int authorId,
+            string authorName,
+            string authorRole,
+            string remark,
+            ComplaintStatus? statusSnapshot)
+        {
+            if (string.IsNullOrWhiteSpace(remark)) return;
+
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var tx = _connection.BeginTransaction();
+
+                using (var upd = _connection.CreateCommand())
+                {
+                    upd.Transaction = tx;
+                    upd.CommandText = "UPDATE Complaints SET UpdatedAt = datetime('now') WHERE Id = @cid;";
+                    upd.Parameters.AddWithValue("@cid", complaintId);
+                    upd.ExecuteNonQuery();
+                }
+
+                InsertRemarkInternal(tx, complaintId, authorId, authorName, authorRole, remark.Trim(), statusSnapshot);
+                tx.Commit();
+            }
+        }
+
+        public List<ComplaintRemark> GetComplaintRemarks(int complaintId)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var cmd = CreateCommand(@"
+                    SELECT * FROM ComplaintRemarks
+                    WHERE ComplaintId = @cid
+                    ORDER BY CreatedAt DESC, Id DESC;",
+                    new SqliteParameter("@cid", complaintId));
+
+                var list = new List<ComplaintRemark>();
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read()) list.Add(MapComplaintRemark(reader));
+                return list;
+            }
+        }
+
+        public List<ComplaintRemark> GetAllComplaintRemarksForHostel(string hostelName)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var cmd = CreateCommand(@"
+                    SELECT r.* FROM ComplaintRemarks r
+                    INNER JOIN Complaints c ON c.Id = r.ComplaintId
+                    WHERE LOWER(c.HostelName) = LOWER(@hostel)
+                    ORDER BY r.CreatedAt DESC, r.Id DESC;",
+                    new SqliteParameter("@hostel", hostelName));
+
+                var list = new List<ComplaintRemark>();
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read()) list.Add(MapComplaintRemark(reader));
+                return list;
+            }
+        }
+
+        public List<StudentSummary> GetStudentsForHostelComplaints(string hostelName)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var cmd = CreateCommand(@"
+                    SELECT
+                        u.Id,
+                        u.FullName,
+                        u.StudentId,
+                        u.Email,
+                        u.HostelName,
+                        u.RoomNumber,
+                        u.CreatedAt,
+                        COUNT(DISTINCT c.Id) AS TotalComplaints,
+                        COUNT(DISTINCT CASE WHEN c.Status IN (0, 1) THEN c.Id END) AS ActiveComplaints,
+                        COUNT(DISTINCT CASE WHEN c.Urgency = 4 AND c.Status IN (0, 1) THEN c.Id END) AS EmergencyComplaints
+                    FROM Users u
+                    INNER JOIN Complaints c ON (
+                        c.StudentId = u.Id
+                        OR EXISTS (
+                            SELECT 1 FROM ComplaintSupporters cs
+                            WHERE cs.ComplaintId = c.Id AND cs.StudentId = u.Id
+                        )
+                    )
+                    WHERE u.Role = @studentRole
+                      AND u.IsActive = 1
+                      AND LOWER(c.HostelName) = LOWER(@hostel)
+                    GROUP BY u.Id, u.FullName, u.StudentId, u.Email, u.HostelName, u.RoomNumber, u.CreatedAt
+                    ORDER BY ActiveComplaints DESC, u.FullName ASC;",
+                    new SqliteParameter("@studentRole", (object)(int)UserRole.Student),
+                    new SqliteParameter("@hostel", hostelName));
+
+                var list = new List<StudentSummary>();
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    list.Add(new StudentSummary
+                    {
+                        Id                  = reader.GetInt32(reader.GetOrdinal("Id")),
+                        FullName            = reader.GetString(reader.GetOrdinal("FullName")),
+                        RegistrationNumber  = reader.GetString(reader.GetOrdinal("StudentId")),
+                        Email               = reader.GetString(reader.GetOrdinal("Email")),
+                        HostelName          = reader.GetString(reader.GetOrdinal("HostelName")),
+                        RoomNumber          = reader.GetString(reader.GetOrdinal("RoomNumber")),
+                        CreatedAt           = ParseUtcDate(reader.GetString(reader.GetOrdinal("CreatedAt"))),
+                        TotalComplaints     = reader.GetInt32(reader.GetOrdinal("TotalComplaints")),
+                        ActiveComplaints    = reader.GetInt32(reader.GetOrdinal("ActiveComplaints")),
+                        EmergencyComplaints = reader.GetInt32(reader.GetOrdinal("EmergencyComplaints"))
+                    });
+                }
+                return list;
+            }
+        }
+
+        public void UpdateUserProfile(int userId, string fullName, string roomNumber, string? newPasswordHash = null)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var tx = _connection.BeginTransaction();
+
+                using (var upd = _connection.CreateCommand())
+                {
+                    upd.Transaction = tx;
+                    upd.CommandText = newPasswordHash is null
+                        ? "UPDATE Users SET FullName = @name, RoomNumber = @room WHERE Id = @id;"
+                        : "UPDATE Users SET FullName = @name, RoomNumber = @room, PasswordHash = @hash WHERE Id = @id;";
+                    upd.Parameters.AddWithValue("@name", fullName);
+                    upd.Parameters.AddWithValue("@room", roomNumber);
+                    upd.Parameters.AddWithValue("@id", userId);
+                    if (newPasswordHash is not null)
+                        upd.Parameters.AddWithValue("@hash", newPasswordHash);
+                    upd.ExecuteNonQuery();
+                }
+
+                using (var syncComp = _connection.CreateCommand())
+                {
+                    syncComp.Transaction = tx;
+                    syncComp.CommandText = "UPDATE Complaints SET AssignedToName = @name WHERE AssignedToId = @id;";
+                    syncComp.Parameters.AddWithValue("@name", fullName);
+                    syncComp.Parameters.AddWithValue("@id", userId);
+                    syncComp.ExecuteNonQuery();
+                }
+
+                using (var syncRem = _connection.CreateCommand())
+                {
+                    syncRem.Transaction = tx;
+                    syncRem.CommandText = "UPDATE ComplaintRemarks SET AuthorName = @name WHERE AuthorId = @id;";
+                    syncRem.Parameters.AddWithValue("@name", fullName);
+                    syncRem.Parameters.AddWithValue("@id", userId);
+                    syncRem.ExecuteNonQuery();
+                }
+
+                tx.Commit();
+            }
+        }
+
+        private static void InsertRemarkInternal(
+            SqliteTransaction tx,
+            int complaintId,
+            int authorId,
+            string authorName,
+            string authorRole,
+            string remark,
+            ComplaintStatus? statusSnapshot)
+        {
+            using var cmd = tx.Connection!.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = @"
+                INSERT INTO ComplaintRemarks (ComplaintId, AuthorId, AuthorName, AuthorRole, Remark, StatusSnapshot, CreatedAt)
+                VALUES (@cid, @aid, @aname, @arole, @remark, @status, @created);";
+            cmd.Parameters.AddWithValue("@cid", complaintId);
+            cmd.Parameters.AddWithValue("@aid", authorId);
+            cmd.Parameters.AddWithValue("@aname", authorName);
+            cmd.Parameters.AddWithValue("@arole", authorRole);
+            cmd.Parameters.AddWithValue("@remark", remark);
+            cmd.Parameters.AddWithValue("@status", statusSnapshot.HasValue ? (int)statusSnapshot.Value : DBNull.Value);
+            cmd.Parameters.AddWithValue("@created", DateTime.UtcNow.ToString("o"));
+            cmd.ExecuteNonQuery();
+        }
+
         public string GenerateComplaintNumber()
         {
             lock (_lock)
@@ -403,18 +743,61 @@ namespace ResolveHub.Data
             }
         }
 
-        private static User MapUser(SqliteDataReader r) => new()
+        private static User MapUser(SqliteDataReader r)
         {
-            Id           = r.GetInt32(r.GetOrdinal("Id")),
-            FullName     = r.GetString(r.GetOrdinal("FullName")),
-            Email        = r.GetString(r.GetOrdinal("Email")),
-            StudentId    = r.GetString(r.GetOrdinal("StudentId")),
-            PasswordHash = r.GetString(r.GetOrdinal("PasswordHash")),
-            HostelName   = r.GetString(r.GetOrdinal("HostelName")),
-            RoomNumber   = r.GetString(r.GetOrdinal("RoomNumber")),
-            Role         = (UserRole)r.GetInt32(r.GetOrdinal("Role")),
-            IsActive     = r.GetInt32(r.GetOrdinal("IsActive")) == 1
-        };
+            DateTime createdAt = DateTime.UtcNow;
+            int createdOrd = -1;
+            try { createdOrd = r.GetOrdinal("CreatedAt"); } catch { }
+            if (createdOrd >= 0 && !r.IsDBNull(createdOrd))
+                createdAt = ParseUtcDate(r.GetString(createdOrd));
+
+            return new User
+            {
+                Id           = r.GetInt32(r.GetOrdinal("Id")),
+                FullName     = r.GetString(r.GetOrdinal("FullName")),
+                Email        = r.GetString(r.GetOrdinal("Email")),
+                StudentId    = r.GetString(r.GetOrdinal("StudentId")),
+                PasswordHash = r.GetString(r.GetOrdinal("PasswordHash")),
+                HostelName   = r.GetString(r.GetOrdinal("HostelName")),
+                RoomNumber   = r.GetString(r.GetOrdinal("RoomNumber")),
+                Role         = (UserRole)r.GetInt32(r.GetOrdinal("Role")),
+                CreatedAt    = createdAt,
+                IsActive     = r.GetInt32(r.GetOrdinal("IsActive")) == 1
+            };
+        }
+
+        private static ComplaintRemark MapComplaintRemark(SqliteDataReader r)
+        {
+            int statusOrd = r.GetOrdinal("StatusSnapshot");
+            ComplaintStatus? statusSnapshot = r.IsDBNull(statusOrd)
+                ? null
+                : (ComplaintStatus)r.GetInt32(statusOrd);
+
+            return new ComplaintRemark
+            {
+                Id             = r.GetInt32(r.GetOrdinal("Id")),
+                ComplaintId    = r.GetInt32(r.GetOrdinal("ComplaintId")),
+                AuthorId       = r.GetInt32(r.GetOrdinal("AuthorId")),
+                AuthorName     = r.GetString(r.GetOrdinal("AuthorName")),
+                AuthorRole     = r.GetString(r.GetOrdinal("AuthorRole")),
+                Remark         = r.GetString(r.GetOrdinal("Remark")),
+                StatusSnapshot = statusSnapshot,
+                CreatedAt      = ParseUtcDate(r.GetString(r.GetOrdinal("CreatedAt")))
+            };
+        }
+
+        private static DateTime ParseUtcDate(string raw)
+        {
+            if (DateTime.TryParse(
+                raw,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out var dt))
+            {
+                return dt;
+            }
+            return DateTime.UtcNow;
+        }
 
         private static Complaint MapComplaint(SqliteDataReader r)
         {
@@ -439,6 +822,12 @@ namespace ResolveHub.Data
                 ? r.GetString(assignedNameOrd)
                 : "";
 
+            int updatedOrd = -1;
+            try { updatedOrd = r.GetOrdinal("UpdatedAt"); } catch { }
+            DateTime? updatedAt = (updatedOrd >= 0 && !r.IsDBNull(updatedOrd))
+                ? ParseUtcDate(r.GetString(updatedOrd))
+                : null;
+
             return new Complaint
             {
                 Id              = r.GetInt32(r.GetOrdinal("Id")),
@@ -458,7 +847,8 @@ namespace ResolveHub.Data
                 AssignedToName  = assignedToName,
                 ImagePath       = r.IsDBNull(r.GetOrdinal("ImagePath"))     ? null : r.GetString(r.GetOrdinal("ImagePath")),
                 ImageData       = imgData,
-                CreatedAt       = DateTime.Parse(r.GetString(r.GetOrdinal("CreatedAt")))
+                CreatedAt       = ParseUtcDate(r.GetString(r.GetOrdinal("CreatedAt"))),
+                UpdatedAt       = updatedAt
             };
         }
 

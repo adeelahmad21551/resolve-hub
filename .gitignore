@@ -1,23 +1,89 @@
 # .gitignore for Resolve Hub
 
-# Build outputs
-bin/
-obj/
-*.user
-*.suo
-.vs/
-
-# SQLite database — NEVER commit this; it contains hashed passwords
+# ==============================================================================
+# Database & Data Files (NEVER commit — may contain hashed passwords & user data)
+# ==============================================================================
 *.db
 *.db-shm
 *.db-wal
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+*.mdf
+*.ldf
+*.ndf
+*.sdf
+*.bak
+*.dump
+*.sql
 
-# Uploaded files
-Uploads/
+# ==============================================================================
+# Environment, Secrets & Local Overrides
+# ==============================================================================
+.env
+.env.*
+*.env
+appsettings.*.json
+secrets.json
+*.secrets
+credentials.json
+*.local.json
+*.pem
+*.key
+*.pfx
+*.p12
+*.crt
 
-# OS artifacts
+# ==============================================================================
+# .NET / Visual Studio Build Outputs & Compiler Artifacts
+# ==============================================================================
+[Bb]in/
+[Oo]bj/
+out/
+publish/
+[Aa]rtifacts/
+TestResults/
+*.dll
+*.exe
+*.pdb
+*.cache
+*.Cache
+*.nupkg
+*.snupkg
+project.assets.json
+project.nuget.cache
+*.nuget.*
+
+# ==============================================================================
+# IDE, Editor & User-Specific Files
+# ==============================================================================
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.slnx
+*.swp
+*.swo
+*~
+
+# ==============================================================================
+# Runtime Uploads, Logs, Temp & OS Artifacts
+# ==============================================================================
+[Uu]ploads/
+logs/
+*.log
+tmp/
+temp/
+*.tmp
+*.temp
 .DS_Store
 Thumbs.db
+<<<<<<< HEAD
 
 # Rider / JetBrains
 .idea/
@@ -30,3 +96,7 @@ secrets.json
 .vscode/
 .vs/
 .vs
+=======
+ehthumbs.db
+Desktop.ini
+>>>>>>> e6199751c7a80541bcb6f358c743134dd1171a21

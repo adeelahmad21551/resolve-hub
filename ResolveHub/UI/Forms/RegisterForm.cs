@@ -79,7 +79,7 @@ namespace ResolveHub.UI.Forms
                 FlatStyle     = FlatStyle.Flat,
                 DropDownStyle = ComboBoxStyle.DropDownList
             };
-            _cmbRole.Items.AddRange(["Student", "Floor Incharge"]);
+            _cmbRole.Items.AddRange(["Student", "Floor Incharge", "Resident Tutor (RT)"]);
             _cmbRole.SelectedIndex = 0;
             _cmbRole.SelectedIndexChanged += (_, _) => UpdateRoleFields();
             layout.Controls.Add(_cmbRole);
@@ -171,10 +171,10 @@ namespace ResolveHub.UI.Forms
 
         private void UpdateRoleFields()
         {
-            bool isIncharge = _cmbRole.SelectedIndex == 1;
+            int roleIndex = _cmbRole.SelectedIndex;
             int minYear = DateTime.Now.Year - AppSettings.MaxStudentAgeYears;
 
-            if (isIncharge)
+            if (roleIndex == 1)
             {
                 _lblIdCaption.Text            = "Staff / Incharge ID *";
                 _txtStudentId.PlaceholderText = "FI-01";
@@ -183,6 +183,17 @@ namespace ResolveHub.UI.Forms
                 _lblRoomCap.Text              = $"Assigned Floor * (Max {AppSettings.MaxFloorIncharges} Incharges)";
                 _txtRoom.Visible              = false;
                 _cmbFloor.Visible             = true;
+            }
+            else if (roleIndex == 2)
+            {
+                _lblIdCaption.Text            = "Staff / RT ID *";
+                _txtStudentId.PlaceholderText = "RT-01";
+                _lblEmailHint.Text            = $"UET Email * (must end with {AppSettings.InstitutionEmailDomain})";
+                _txtEmail.PlaceholderText     = "rt@uet.edu.pk";
+                _lblRoomCap.Text              = $"Office / Quarter * (Max {AppSettings.MaxResidentTutors} RT for {AppSettings.HostelName})";
+                _cmbFloor.Visible             = false;
+                _txtRoom.Visible              = true;
+                _txtRoom.PlaceholderText      = "e.g. RT-Office";
             }
             else
             {
@@ -193,6 +204,7 @@ namespace ResolveHub.UI.Forms
                 _lblRoomCap.Text              = "Room Number *";
                 _cmbFloor.Visible             = false;
                 _txtRoom.Visible              = true;
+                _txtRoom.PlaceholderText      = "e.g. 204";
             }
         }
 
@@ -204,8 +216,13 @@ namespace ResolveHub.UI.Forms
 
             try
             {
-                bool isIncharge  = _cmbRole.SelectedIndex == 1;
-                var  role        = isIncharge ? UserRole.FloorIncharge : UserRole.Student;
+                var role = _cmbRole.SelectedIndex switch
+                {
+                    1 => UserRole.FloorIncharge,
+                    2 => UserRole.ResidentTutor,
+                    _ => UserRole.Student
+                };
+                bool isIncharge  = role == UserRole.FloorIncharge;
                 string fullName  = _txtFullName.Text.Trim();
                 string studentId = _txtStudentId.Text.Trim();
                 string email     = _txtEmail.Text.Trim().ToLowerInvariant();
@@ -244,7 +261,7 @@ namespace ResolveHub.UI.Forms
                     return;
                 }
 
-                if (!isIncharge)
+                if (role == UserRole.Student)
                 {
                     string localPart = email[..^AppSettings.InstitutionEmailDomain.Length];
                     var match = Regex.Match(localPart, @"^(\d{4})([a-z0-9._-]+)$");
@@ -269,7 +286,7 @@ namespace ResolveHub.UI.Forms
                         return;
                     }
                 }
-                else
+                else if (role == UserRole.FloorIncharge)
                 {
                     int inchargeCount = await Task.Run(() => _db.GetFloorInchargeCount());
                     if (inchargeCount >= AppSettings.MaxFloorIncharges)
@@ -285,6 +302,16 @@ namespace ResolveHub.UI.Forms
                         return;
                     }
                 }
+                else
+                {
+                    bool rtExists = await Task.Run(() => _db.HostelHasActiveResidentTutor(hostel));
+                    int  rtCount  = await Task.Run(() => _db.GetResidentTutorCount());
+                    if (rtExists || rtCount >= AppSettings.MaxResidentTutors)
+                    {
+                        ShowError($"Maximum limit of {AppSettings.MaxResidentTutors} Resident Tutor reached for {AppSettings.HostelName}.");
+                        return;
+                    }
+                }
 
                 bool emailExists     = await Task.Run(() => _db.EmailExists(email));
                 bool studentIdExists = await Task.Run(() => _db.StudentIdExists(studentId));
@@ -297,7 +324,12 @@ namespace ResolveHub.UI.Forms
 
                 if (studentIdExists)
                 {
-                    ShowError(isIncharge ? "This Staff / Incharge ID is already registered." : "This Student ID is already registered.");
+                    ShowError(role switch
+                    {
+                        UserRole.FloorIncharge => "This Staff / Incharge ID is already registered.",
+                        UserRole.ResidentTutor => "This Staff / RT ID is already registered.",
+                        _                      => "This Student ID is already registered."
+                    });
                     return;
                 }
 

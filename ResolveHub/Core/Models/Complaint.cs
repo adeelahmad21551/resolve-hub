@@ -45,6 +45,8 @@ namespace ResolveHub.Core.Models
         public int?   AssignedToId   { get; set; }
         public string AssignedToName { get; set; } = string.Empty;
 
+        public bool IsEmergency => Urgency == UrgencyLevel.Critical;
+
         public string CompositeKey =>
             $"{Category.Trim().ToLower()}:{HostelName.Trim().ToLower()}";
 

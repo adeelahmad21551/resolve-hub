@@ -5,7 +5,8 @@ namespace ResolveHub.Core.Models
     public enum UserRole
     {
         Student       = 0,
-        FloorIncharge = 1
+        FloorIncharge = 1,
+        ResidentTutor = 2
     }
 
     public class User
