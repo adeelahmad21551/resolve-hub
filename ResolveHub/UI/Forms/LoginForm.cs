@@ -343,6 +343,7 @@ namespace ResolveHub.UI.Forms
                 {
                     UserRole.FloorIncharge => new FloorInchargeDashboardForm(_db, user),
                     UserRole.ResidentTutor => new RtDashboardForm(_db, user),
+                    UserRole.SeniorWarden  => new SeniorWardenDashboardForm(_db, user),
                     _                      => new StudentDashboardForm(_db, user)
                 };
 
@@ -392,6 +393,7 @@ namespace ResolveHub.UI.Forms
             if (dashboard is StudentDashboardForm sd) sd.LoggedOut += OnLoggedOut;
             else if (dashboard is FloorInchargeDashboardForm fd) fd.LoggedOut += OnLoggedOut;
             else if (dashboard is RtDashboardForm rtd) rtd.LoggedOut += OnLoggedOut;
+            else if (dashboard is SeniorWardenDashboardForm swd) swd.LoggedOut += OnLoggedOut;
 
             dashboard.FormClosed += (_, args) =>
             {

@@ -14,8 +14,9 @@ Program.cs → Main()
   │
   ├── new DatabaseService()                       ← Data/DatabaseService.cs
   │     ├── Opens SQLite connection (AppData\Roaming\ResolveHub\resolvehub.db)
-  │     ├── RunMigrations()                       ← CREATE TABLE IF NOT EXISTS ...
-  │     └── SeedDemoData()                        ← Inserts Aarav Sharma if DB is empty
+  │     └── RunMigrations()                       ← WAL mode + Users, Complaints,
+  │                                                 ComplaintSupporters, ComplaintRemarks
+  │                                                 + column upgrades (ImageData, AssignedTo*)
   │
   └── Application.Run(new LoginForm(db))          ← UI/Forms/LoginForm.cs
 ```
@@ -40,8 +41,12 @@ LoginForm
   │     │
   │     ├── [FAIL] → ShowError("Invalid email or password.")
   │     │
-  │     └── [PASS] → new StudentDashboardForm(db, user).Show()
-  │                   LoginForm.Hide()
+  │     └── [PASS] → Route by user.Role (preserving WindowState/Bounds):
+  │                   ├── UserRole.Student       → StudentDashboardForm(db, user)
+  │                   ├── UserRole.FloorIncharge → FloorInchargeDashboardForm(db, user)
+  │                   ├── UserRole.ResidentTutor → RtDashboardForm(db, user)
+  │                   └── UserRole.SeniorWarden  → SeniorWardenDashboardForm(db, user)
+  │                   LoginForm.Hide() (restored on LoggedOut event)
   │
   └── "Register here" link → RegisterForm.ShowDialog()
 ```
@@ -56,14 +61,19 @@ RegisterForm
   ├── User fills all fields → clicks "Create Account"
   │
   ├── BtnRegister_ClickAsync()
-  │     ├── Client-side validation (empty fields, password length, email format)
+  │     ├── Role-specific validation:
+  │     │     ├── Common: required fields, password >= 8 chars, @uet.edu.pk domain
+  │     │     ├── Student: 4-digit admission year prefix, age <= MaxStudentAgeYears (5)
+  │     │     ├── FloorIncharge: max 3 active (1 per floor: Floor 1–3)
+  │     │     ├── ResidentTutor: max 1 active per hostel (Hostel A)
+  │     │     └── SeniorWarden:  max 1 active per hostel (Hostel A)
   │     ├── Task.Run → DatabaseService.EmailExists(email)
   │     ├── Task.Run → DatabaseService.StudentIdExists(studentId)
   │     ├── Task.Run → SecureHasher.Hash(password)
   │     │     ├── RandomNumberGenerator.GetBytes(16)    ← random salt
   │     │     └── Rfc2898DeriveBytes.Pbkdf2(...)        ← derive key
   │     │     └── returns "base64Salt:base64Hash"
-  │     ├── Task.Run → DatabaseService.CreateUser(user)
+  │     ├── Task.Run → DatabaseService.CreateUser(user) ← enforces role quotas
   │     │     └── INSERT INTO Users ...
   │     └── RegistrationSucceeded event → LoginForm pre-fills email
 ```
@@ -175,12 +185,12 @@ LocalTcpClient.SendAsync("PING")
 ## 7. Auto-Complete Flow (Trie)
 
 ```
-User types in a Category text box (future enhancement hook)
+User types in search box (Floor Incharge / Senior Warden dashboards)
   │
   └── ComplaintEngine.Suggest(prefix)
         └── CategoryTrie.AutoComplete(prefix)
               ├── Navigate trie to end of prefix
-              └── DFS to collect all matching words (up to 10)
+              └── DFS to collect all matching words (up to 8)
 ```
 
 ---
@@ -194,6 +204,45 @@ ComplaintEngine.GetAllByPriority()
         ├── Snapshot the backing List<Complaint>
         └── Sort by Priority descending
               Priority = (Urgency × 10) + (HoursPending × 1.5) + (DuplicateCount × 5)
+```
+
+---
+
+## 9. Senior Warden Supervision, Delegation, Escalation & Reporting Flow
+
+```
+SeniorWardenDashboardForm(db, user)
+  │
+  ├── ReloadData()
+  │     ├── DatabaseService.GetComplaintsForHostel(hostel) → ingest into ComplaintEngine
+  │     ├── DatabaseService.GetAllComplaintRemarksForHostel(hostel)
+  │     ├── DatabaseService.GetAllStudentsInHostel(hostel)   ← includes 0-complaint students
+  │     ├── DatabaseService.GetStaffWorkloadSummaries(hostel)
+  │     └── DatabaseService.GetAllStaffForHostel(hostel)
+  │
+  ├── Delegate / Reassign Complaint
+  │     └── DatabaseService.AssignComplaintToUser(cid, assignee..., assignedBy..., note)
+  │           ├── UPDATE Complaints SET AssignedToId, AssignedToName, UpdatedAt
+  │           └── INSERT INTO ComplaintRemarks ("Delegated complaint to …")
+  │
+  ├── Escalate / Adjust Urgency
+  │     └── DatabaseService.UpdateComplaintUrgency(cid, newUrgency, author..., remark)
+  │           ├── UPDATE Complaints SET Urgency, UpdatedAt
+  │           ├── INSERT INTO ComplaintRemarks ("Escalated/Adjusted urgency …")
+  │           └── ReloadData() → ComplaintMaxHeap rebuilt with updated Priority
+  │
+  ├── Staff Account Management (Floor Incharge & Resident Tutor)
+  │     └── DatabaseService.SetUserActiveStatus(staffId, isActive)
+  │           ├── Reactivation checks MaxFloorIncharges (3), floor uniqueness, MaxResidentTutors (1)
+  │           └── UPDATE Users SET IsActive = @active WHERE Id = @id
+  │
+  ├── Analytics & Visualizations
+  │     └── Custom GDI+ horizontal bar cards (Status, Urgency, Floor Workload, Categories)
+  │         + Staff Resolution Performance grid
+  │
+  └── CSV Export
+        ├── ExportComplaintsCsv()       ← filtered ledger from All Complaints / Closed History
+        └── ExportExecutiveReportCsv()  ← KPIs + staff performance + full complaint ledger
 ```
 
 ---
@@ -224,31 +273,33 @@ ResolveHub/
 │   └── AppSettings.cs                 ← All constants / paths
 ├── Core/
 │   ├── Models/
-│   │   ├── Complaint.cs               ← Domain model + priority formula + ImageData BLOB
-│   │   └── User.cs                    ← User domain model
+│   │   ├── Complaint.cs                  ← Domain model + priority formula + ImageData BLOB + Assignee
+│   │   ├── ComplaintRemark.cs            ← Audit remark, StudentSummary & StaffSummary models
+│   │   └── User.cs                       ← User domain model + UserRole (Student, FI, RT, SeniorWarden)
 │   ├── Security/
-│   │   └── SecureHasher.cs            ← PBKDF2 hash + verify
+│   │   └── SecureHasher.cs               ← PBKDF2 hash + verify
 │   ├── DataStructures/
-│   │   ├── ComplaintHashTable.cs      ← Custom O(1) duplicate detection
-│   │   ├── ComplaintMaxHeap.cs        ← Binary max-heap priority queue
-│   │   └── CategoryTrie.cs            ← Prefix trie for auto-complete
+│   │   ├── ComplaintHashTable.cs         ← Custom O(1) duplicate detection
+│   │   ├── ComplaintMaxHeap.cs           ← Binary max-heap priority queue
+│   │   └── CategoryTrie.cs               ← Prefix trie for auto-complete
 │   └── Engine/
-│       └── ComplaintEngine.cs         ← Orchestrates all 3 DSA structures
+│       └── ComplaintEngine.cs            ← Orchestrates all 3 DSA structures
 ├── Data/
-│   └── DatabaseService.cs             ← SQLite DAL (all DB operations, thread-locked)
+│   └── DatabaseService.cs                ← SQLite DAL (thread-locked, quotas, remarks, staff & student queries)
 ├── Network/
-│   ├── LocalTcpServer.cs              ← Async loopback TCP server
-│   └── LocalTcpClient.cs              ← Stateless async TCP client
+│   ├── LocalTcpServer.cs                 ← Async loopback TCP server
+│   └── LocalTcpClient.cs                 ← Stateless async TCP client
 ├── UI/
 │   ├── Theme/
-│   │   └── AppTheme.cs                ← Colours, fonts, control factories
+│   │   └── AppTheme.cs                   ← Colours, fonts, control factories
 │   └── Forms/
-│       ├── LoginForm.cs                  ← Auth gate + window state preservation + role routing
-│       ├── RegisterForm.cs               ← Student (@uet.edu.pk + year/5-yr check) & Floor Incharge (max 3) registration
+│       ├── LoginForm.cs                  ← Auth gate + window state preservation + 4-role routing
+│       ├── RegisterForm.cs               ← Student, FI (max 3), RT (max 1) & Senior Warden (max 1) registration
 │       ├── StudentDashboardForm.cs       ← Student shell: sidebar, sign out, merged log, image intake
-│       └── FloorInchargeDashboardForm.cs ← Floor Incharge shell: Max-Heap queue, Trie search, status updates
+│       ├── FloorInchargeDashboardForm.cs ← Floor Incharge shell: Max-Heap queue, Trie search, status updates
+│       ├── RtDashboardForm.cs            ← Resident Tutor shell: management, emergency, student info, history, profile
+│       └── SeniorWardenDashboardForm.cs  ← Senior Warden shell: overview, delegation, SLA, staff, analytics, CSV, audit
 └── Docs/
     ├── DECISIONS.md                      ← Architecture decision log
-    ├── FLOW.md                           ← Execution flow & capacity analysis
-    └── RT_FEATURES_ARCHIVE.md            ← Archived Resident Tutor (RT) features & source code
+    └── FLOW.md                           ← Execution flow & capacity analysis
 ```

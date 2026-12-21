@@ -143,6 +143,12 @@ namespace ResolveHub.Data
                     if (current >= AppSettings.MaxResidentTutors)
                         throw new InvalidOperationException($"Maximum limit of {AppSettings.MaxResidentTutors} Resident Tutor(s) has been reached.");
                 }
+                else if (user.Role == UserRole.SeniorWarden)
+                {
+                    int current = GetUserCountByRoleInternal(UserRole.SeniorWarden);
+                    if (current >= AppSettings.MaxSeniorWardens)
+                        throw new InvalidOperationException($"Maximum limit of {AppSettings.MaxSeniorWardens} Senior Warden(s) has been reached.");
+                }
 
                 ExecuteNonQuery(@"
                     INSERT INTO Users (FullName, Email, StudentId, PasswordHash, HostelName, RoomNumber, Role)
@@ -217,6 +223,161 @@ namespace ResolveHub.Data
         public int GetFloorInchargeCount() => GetUserCountByRole(UserRole.FloorIncharge);
 
         public int GetResidentTutorCount() => GetUserCountByRole(UserRole.ResidentTutor);
+
+        public int GetSeniorWardenCount() => GetUserCountByRole(UserRole.SeniorWarden);
+
+        public bool HostelHasActiveSeniorWarden(string hostelName)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                long count = (long)(ExecuteScalar(
+                    "SELECT COUNT(*) FROM Users WHERE Role = @role AND IsActive = 1 AND LOWER(HostelName) = LOWER(@hostel);",
+                    new SqliteParameter("@role", (int)UserRole.SeniorWarden),
+                    new SqliteParameter("@hostel", hostelName)) ?? 0L);
+                return count > 0;
+            }
+        }
+
+        public List<User> GetAllStaffForHostel(string hostelName, bool includeInactive = false)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                string sql = includeInactive
+                    ? @"SELECT * FROM Users
+                        WHERE Role IN (@fi, @rt, @sw) AND LOWER(HostelName) = LOWER(@hostel)
+                        ORDER BY Role DESC, RoomNumber ASC, FullName ASC;"
+                    : @"SELECT * FROM Users
+                        WHERE Role IN (@fi, @rt, @sw) AND IsActive = 1 AND LOWER(HostelName) = LOWER(@hostel)
+                        ORDER BY Role DESC, RoomNumber ASC, FullName ASC;";
+
+                using var cmd = CreateCommand(
+                    sql,
+                    new SqliteParameter("@fi", (int)UserRole.FloorIncharge),
+                    new SqliteParameter("@rt", (int)UserRole.ResidentTutor),
+                    new SqliteParameter("@sw", (int)UserRole.SeniorWarden),
+                    new SqliteParameter("@hostel", hostelName));
+
+                var list = new List<User>();
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read()) list.Add(MapUser(reader));
+                return list;
+            }
+        }
+
+        public List<StaffSummary> GetStaffWorkloadSummaries(string hostelName)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var cmd = CreateCommand(@"
+                    SELECT
+                        u.Id,
+                        u.FullName,
+                        u.StudentId,
+                        u.Email,
+                        u.HostelName,
+                        u.RoomNumber,
+                        u.Role,
+                        u.IsActive,
+                        u.CreatedAt,
+                        (SELECT COUNT(*) FROM Complaints c
+                         WHERE c.AssignedToId = u.Id AND LOWER(c.HostelName) = LOWER(@hostel)) AS AssignedTotal,
+                        (SELECT COUNT(*) FROM Complaints c
+                         WHERE c.AssignedToId = u.Id AND LOWER(c.HostelName) = LOWER(@hostel)
+                           AND c.Status IN (0, 1)) AS AssignedActive,
+                        (SELECT COUNT(*) FROM Complaints c
+                         WHERE c.AssignedToId = u.Id AND LOWER(c.HostelName) = LOWER(@hostel)
+                           AND c.Status = 2) AS AssignedResolved,
+                        (SELECT COUNT(*) FROM ComplaintRemarks r
+                         INNER JOIN Complaints c ON c.Id = r.ComplaintId
+                         WHERE r.AuthorId = u.Id AND LOWER(c.HostelName) = LOWER(@hostel)) AS RemarksCount
+                    FROM Users u
+                    WHERE u.Role IN (@fi, @rt)
+                      AND LOWER(u.HostelName) = LOWER(@hostel)
+                    ORDER BY u.IsActive DESC, u.Role DESC, u.RoomNumber ASC, u.FullName ASC;",
+                    new SqliteParameter("@fi", (int)UserRole.FloorIncharge),
+                    new SqliteParameter("@rt", (int)UserRole.ResidentTutor),
+                    new SqliteParameter("@hostel", hostelName));
+
+                var list = new List<StaffSummary>();
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    list.Add(new StaffSummary
+                    {
+                        Id               = reader.GetInt32(reader.GetOrdinal("Id")),
+                        FullName         = reader.GetString(reader.GetOrdinal("FullName")),
+                        StaffId          = reader.GetString(reader.GetOrdinal("StudentId")),
+                        Email            = reader.GetString(reader.GetOrdinal("Email")),
+                        HostelName       = reader.GetString(reader.GetOrdinal("HostelName")),
+                        Assignment       = reader.GetString(reader.GetOrdinal("RoomNumber")),
+                        Role             = (UserRole)reader.GetInt32(reader.GetOrdinal("Role")),
+                        IsActive         = reader.GetInt32(reader.GetOrdinal("IsActive")) == 1,
+                        CreatedAt        = ParseUtcDate(reader.GetString(reader.GetOrdinal("CreatedAt"))),
+                        AssignedTotal    = reader.GetInt32(reader.GetOrdinal("AssignedTotal")),
+                        AssignedActive   = reader.GetInt32(reader.GetOrdinal("AssignedActive")),
+                        AssignedResolved = reader.GetInt32(reader.GetOrdinal("AssignedResolved")),
+                        RemarksCount     = reader.GetInt32(reader.GetOrdinal("RemarksCount"))
+                    });
+                }
+                return list;
+            }
+        }
+
+        public void SetUserActiveStatus(int userId, bool isActive)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+
+                User? target = null;
+                using (var find = CreateCommand("SELECT * FROM Users WHERE Id = @id;", new SqliteParameter("@id", userId)))
+                using (var r = find.ExecuteReader())
+                {
+                    if (r.Read()) target = MapUser(r);
+                }
+
+                if (target is null)
+                    throw new InvalidOperationException("User account was not found.");
+
+                if (isActive && !target.IsActive)
+                {
+                    if (target.Role == UserRole.FloorIncharge)
+                    {
+                        int current = GetUserCountByRoleInternal(UserRole.FloorIncharge);
+                        if (current >= AppSettings.MaxFloorIncharges)
+                            throw new InvalidOperationException($"Cannot reactivate: maximum limit of {AppSettings.MaxFloorIncharges} active Floor Incharges reached.");
+
+                        long floorOccupied = (long)(ExecuteScalar(
+                            "SELECT COUNT(*) FROM Users WHERE Role = @role AND IsActive = 1 AND LOWER(RoomNumber) = LOWER(@floor) AND Id <> @id;",
+                            new SqliteParameter("@role", (int)UserRole.FloorIncharge),
+                            new SqliteParameter("@floor", target.RoomNumber),
+                            new SqliteParameter("@id", userId)) ?? 0L);
+                        if (floorOccupied > 0)
+                            throw new InvalidOperationException($"Cannot reactivate: {target.RoomNumber} already has an active Floor Incharge.");
+                    }
+                    else if (target.Role == UserRole.ResidentTutor)
+                    {
+                        int current = GetUserCountByRoleInternal(UserRole.ResidentTutor);
+                        if (current >= AppSettings.MaxResidentTutors)
+                            throw new InvalidOperationException($"Cannot reactivate: maximum limit of {AppSettings.MaxResidentTutors} active Resident Tutor reached.");
+                    }
+                    else if (target.Role == UserRole.SeniorWarden)
+                    {
+                        int current = GetUserCountByRoleInternal(UserRole.SeniorWarden);
+                        if (current >= AppSettings.MaxSeniorWardens)
+                            throw new InvalidOperationException($"Cannot reactivate: maximum limit of {AppSettings.MaxSeniorWardens} active Senior Warden reached.");
+                    }
+                }
+
+                ExecuteNonQuery(
+                    "UPDATE Users SET IsActive = @active WHERE Id = @id;",
+                    new SqliteParameter("@active", isActive ? 1 : 0),
+                    new SqliteParameter("@id", userId));
+            }
+        }
 
         public bool HostelHasActiveResidentTutor(string hostelName)
         {
@@ -442,7 +603,18 @@ namespace ResolveHub.Data
             }
         }
 
-        public void AssignComplaintToUser(int complaintId, int assigneeId, string assigneeName, string assigneeRole)
+        public void AssignComplaintToUser(int complaintId, int assigneeId, string assigneeName, string assigneeRole) =>
+            AssignComplaintToUser(complaintId, assigneeId, assigneeName, assigneeRole, assigneeId, assigneeName, assigneeRole, null);
+
+        public void AssignComplaintToUser(
+            int complaintId,
+            int assigneeId,
+            string assigneeName,
+            string assigneeRole,
+            int assignedById,
+            string assignedByName,
+            string assignedByRole,
+            string? note = null)
         {
             lock (_lock)
             {
@@ -475,15 +647,73 @@ namespace ResolveHub.Data
                     upd.ExecuteNonQuery();
                 }
 
+                string remarkText = assignedById == assigneeId
+                    ? $"Assigned complaint to {assigneeRole} ({assigneeName})."
+                    : $"Delegated complaint to {assigneeRole} ({assigneeName}).";
+
+                if (!string.IsNullOrWhiteSpace(note))
+                    remarkText += $" Note: {note.Trim()}";
+
                 InsertRemarkInternal(
                     tx,
                     complaintId,
-                    assigneeId,
-                    assigneeName,
-                    assigneeRole,
-                    $"Assigned complaint to {assigneeRole} ({assigneeName}).",
+                    assignedById,
+                    assignedByName,
+                    assignedByRole,
+                    remarkText,
                     currentStatus);
 
+                tx.Commit();
+            }
+        }
+
+        public void UpdateComplaintUrgency(
+            int complaintId,
+            UrgencyLevel newUrgency,
+            int authorId,
+            string authorName,
+            string authorRole,
+            string? remark = null)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var tx = _connection.BeginTransaction();
+
+                UrgencyLevel oldUrgency = newUrgency;
+                ComplaintStatus? currentStatus = null;
+                using (var curCmd = _connection.CreateCommand())
+                {
+                    curCmd.Transaction = tx;
+                    curCmd.CommandText = "SELECT Urgency, Status FROM Complaints WHERE Id = @cid;";
+                    curCmd.Parameters.AddWithValue("@cid", complaintId);
+                    using var r = curCmd.ExecuteReader();
+                    if (r.Read())
+                    {
+                        oldUrgency = (UrgencyLevel)r.GetInt32(0);
+                        currentStatus = (ComplaintStatus)r.GetInt32(1);
+                    }
+                }
+
+                using (var upd = _connection.CreateCommand())
+                {
+                    upd.Transaction = tx;
+                    upd.CommandText = @"
+                        UPDATE Complaints
+                        SET Urgency   = @urg,
+                            UpdatedAt = datetime('now')
+                        WHERE Id = @cid;";
+                    upd.Parameters.AddWithValue("@urg", (int)newUrgency);
+                    upd.Parameters.AddWithValue("@cid", complaintId);
+                    upd.ExecuteNonQuery();
+                }
+
+                string actionWord = (int)newUrgency > (int)oldUrgency ? "Escalated" : "Adjusted";
+                string text = $"{actionWord} urgency from {oldUrgency} to {newUrgency}.";
+                if (!string.IsNullOrWhiteSpace(remark))
+                    text += $" {remark.Trim()}";
+
+                InsertRemarkInternal(tx, complaintId, authorId, authorName, authorRole, text, currentStatus);
                 tx.Commit();
             }
         }
@@ -607,6 +837,62 @@ namespace ResolveHub.Data
                 var list = new List<ComplaintRemark>();
                 using var reader = cmd.ExecuteReader();
                 while (reader.Read()) list.Add(MapComplaintRemark(reader));
+                return list;
+            }
+        }
+
+        public List<StudentSummary> GetAllStudentsInHostel(string hostelName)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var cmd = CreateCommand(@"
+                    SELECT
+                        u.Id,
+                        u.FullName,
+                        u.StudentId,
+                        u.Email,
+                        u.HostelName,
+                        u.RoomNumber,
+                        u.CreatedAt,
+                        COUNT(DISTINCT c.Id) AS TotalComplaints,
+                        COUNT(DISTINCT CASE WHEN c.Status IN (0, 1) THEN c.Id END) AS ActiveComplaints,
+                        COUNT(DISTINCT CASE WHEN c.Urgency = 4 AND c.Status IN (0, 1) THEN c.Id END) AS EmergencyComplaints
+                    FROM Users u
+                    LEFT JOIN Complaints c ON (
+                        (c.StudentId = u.Id
+                        OR EXISTS (
+                            SELECT 1 FROM ComplaintSupporters cs
+                            WHERE cs.ComplaintId = c.Id AND cs.StudentId = u.Id
+                        ))
+                        AND LOWER(c.HostelName) = LOWER(@hostel)
+                    )
+                    WHERE u.Role = @studentRole
+                      AND u.IsActive = 1
+                      AND LOWER(u.HostelName) = LOWER(@hostel)
+                    GROUP BY u.Id, u.FullName, u.StudentId, u.Email, u.HostelName, u.RoomNumber, u.CreatedAt
+                    ORDER BY ActiveComplaints DESC, u.FullName ASC;",
+                    new SqliteParameter("@studentRole", (object)(int)UserRole.Student),
+                    new SqliteParameter("@hostel", hostelName));
+
+                var list = new List<StudentSummary>();
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    list.Add(new StudentSummary
+                    {
+                        Id                  = reader.GetInt32(reader.GetOrdinal("Id")),
+                        FullName            = reader.GetString(reader.GetOrdinal("FullName")),
+                        RegistrationNumber  = reader.GetString(reader.GetOrdinal("StudentId")),
+                        Email               = reader.GetString(reader.GetOrdinal("Email")),
+                        HostelName          = reader.GetString(reader.GetOrdinal("HostelName")),
+                        RoomNumber          = reader.GetString(reader.GetOrdinal("RoomNumber")),
+                        CreatedAt           = ParseUtcDate(reader.GetString(reader.GetOrdinal("CreatedAt"))),
+                        TotalComplaints     = reader.GetInt32(reader.GetOrdinal("TotalComplaints")),
+                        ActiveComplaints    = reader.GetInt32(reader.GetOrdinal("ActiveComplaints")),
+                        EmergencyComplaints = reader.GetInt32(reader.GetOrdinal("EmergencyComplaints"))
+                    });
+                }
                 return list;
             }
         }

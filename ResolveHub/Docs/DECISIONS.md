@@ -287,11 +287,46 @@ Removed initial demo student and complaint auto-seeding. Registration now strict
 | Field       | Value                                                  |
 |-------------|--------------------------------------------------------|
 | **Date**    | 2026-12-05                                             |
-| **Status**  | Accepted                                               |
-| **Files**   | `FloorInchargeDashboardForm.cs`, `RegisterForm.cs`, `LoginForm.cs`, `DatabaseService.cs`, `Docs/RT_FEATURES_ARCHIVE.md` |
+| **Status**  | Superseded by D-016 (RT restored)                      |
+| **Files**   | `FloorInchargeDashboardForm.cs`, `RegisterForm.cs`, `LoginForm.cs`, `DatabaseService.cs` |
 
 ### Decision
-1. Moved all Resident Tutor (RT) specific code and `RtDashboardForm.cs` into a single reference archive at `Docs/RT_FEATURES_ARCHIVE.md` until the RT milestone.
+1. Temporarily archived Resident Tutor (RT) features until the RT milestone was scheduled.
 2. Implemented `FloorInchargeDashboardForm` as the active second role (`UserRole.FloorIncharge`), routed from `LoginForm`.
 3. Added Floor Incharge registration directly in `RegisterForm.cs` with floor assignment (`Floor 1`, `Floor 2`, `Floor 3`), strictly enforcing a maximum of 3 Floor Incharges (1 per floor) in both the UI and `DatabaseService.CreateUser`.
 4. Exposed `ComplaintMaxHeap` priority ordering (`GetAllByPriority`, `PeekHighestPriority`) and `CategoryTrie` search suggestions (`Suggest`) inside `FloorInchargeDashboardForm` alongside status updates and image inspection.
+
+---
+
+## D-016 · Resident Tutor (RT) Dashboard, Remarks Audit Trail & Complaint Assignment
+
+| Field       | Value                                                  |
+|-------------|--------------------------------------------------------|
+| **Date**    | 2026-12-12                                             |
+| **Status**  | Accepted                                               |
+| **Files**   | `RtDashboardForm.cs`, `ComplaintRemark.cs`, `Complaint.cs`, `User.cs`, `AppSettings.cs`, `DatabaseService.cs`, `LoginForm.cs`, `RegisterForm.cs` |
+
+### Decision
+1. Implemented `RtDashboardForm` as the third role (`UserRole.ResidentTutor = 2`), enforcing `AppSettings.MaxResidentTutors = 1` per hostel in both `RegisterForm` and `DatabaseService.CreateUser`.
+2. Added `AssignedToId` and `AssignedToName` columns on `Complaints` plus a `ComplaintRemarks` table (`ComplaintRemark` model) to track every assignment and status update with author name, role, status snapshot, and UTC timestamp.
+3. Added `StudentSummary` aggregation (`GetStudentsForHostelComplaints`), profile editing with synced author/assignee names (`UpdateUserProfile`), emergency complaint alerting, and complaint history review inside `RtDashboardForm`.
+
+---
+
+## D-017 · Senior Warden Dashboard, Delegation, Escalation, Staff Supervision & Analytics
+
+| Field       | Value                                                  |
+|-------------|--------------------------------------------------------|
+| **Date**    | 2026-12-21                                             |
+| **Status**  | Accepted                                               |
+| **Files**   | `SeniorWardenDashboardForm.cs`, `AppSettings.cs`, `User.cs`, `ComplaintRemark.cs`, `DatabaseService.cs`, `LoginForm.cs`, `RegisterForm.cs` |
+
+### Decision
+1. Added `UserRole.SeniorWarden = 3` as the top hostel supervisory role, strictly capped at `AppSettings.MaxSeniorWardens = 1` per hostel in both `RegisterForm` and `DatabaseService.CreateUser`, and routed from `LoginForm`.
+2. Added an SLA threshold constant (`AppSettings.OverdueThresholdHours = 48`) to flag overdue open complaints alongside Critical emergencies in a dedicated **Emergencies & SLA** view.
+3. Extended `DatabaseService` with:
+   - Delegation overload on `AssignComplaintToUser` so the delegator (Senior Warden) is recorded as the audit remark author when assigning/reassigning complaints to a Floor Incharge, Resident Tutor, or self, with an optional directive note.
+   - `UpdateComplaintUrgency` to escalate or adjust complaint severity inside a transaction while logging the previous/new urgency level to `ComplaintRemarks` and rebuilding the in-memory `ComplaintMaxHeap`.
+   - `GetStaffWorkloadSummaries`, `GetAllStaffForHostel`, and `SetUserActiveStatus` (enforcing `MaxFloorIncharges`, `MaxResidentTutors`, `MaxSeniorWardens`, and one-active-incharge-per-floor constraints when reactivating staff accounts).
+   - `GetAllStudentsInHostel` (`LEFT JOIN` against `Complaints` and `ComplaintSupporters`) so the Senior Warden sees every active student in the hostel, including those with zero complaints.
+4. Built `SeniorWardenDashboardForm` with 8 executive views: **Overview**, **All Complaints** (with `CategoryTrie` search auto-complete, floor/status/urgency/assignee filters, delegation, urgency escalation, and CSV export), **Emergencies & SLA**, **Staff Supervision**, **Analytics** (custom GDI+ horizontal bar charts with zero external packages + full executive CSV report export), **Students** directory, **Audit & History** (unified `ComplaintRemarks` trail + closed complaints archive), and **Profile**.
