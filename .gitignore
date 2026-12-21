@@ -22,7 +22,7 @@ Thumbs.db
 # Rider / JetBrains
 .idea/
 
-# Environment / secrets — if you add API keys, put them here
+# Environment / secrets — if add API keys, put them here
 .env
 appsettings.Development.json
 secrets.json
