@@ -339,9 +339,12 @@ namespace ResolveHub.UI.Forms
                     return;
                 }
 
-                Form dashboard = user.Role == UserRole.FloorIncharge
-                    ? new FloorInchargeDashboardForm(_db, user)
-                    : new StudentDashboardForm(_db, user);
+                Form dashboard = user.Role switch
+                {
+                    UserRole.FloorIncharge => new FloorInchargeDashboardForm(_db, user),
+                    UserRole.ResidentTutor => new RtDashboardForm(_db, user),
+                    _                      => new StudentDashboardForm(_db, user)
+                };
 
                 LaunchDashboard(dashboard);
             }
@@ -388,6 +391,7 @@ namespace ResolveHub.UI.Forms
 
             if (dashboard is StudentDashboardForm sd) sd.LoggedOut += OnLoggedOut;
             else if (dashboard is FloorInchargeDashboardForm fd) fd.LoggedOut += OnLoggedOut;
+            else if (dashboard is RtDashboardForm rtd) rtd.LoggedOut += OnLoggedOut;
 
             dashboard.FormClosed += (_, args) =>
             {

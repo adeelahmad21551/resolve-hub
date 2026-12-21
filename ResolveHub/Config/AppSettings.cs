@@ -12,6 +12,7 @@ namespace ResolveHub.Config
         public const string InstitutionEmailDomain = "@uet.edu.pk";
         public const int    MaxStudentAgeYears     = 5;
         public const int    MaxFloorIncharges      = 3;
+        public const int    MaxResidentTutors      = 1;
 
         public static readonly string[] Floors = ["Floor 1", "Floor 2", "Floor 3"];
 
