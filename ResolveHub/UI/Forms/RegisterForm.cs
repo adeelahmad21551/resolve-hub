@@ -79,7 +79,7 @@ namespace ResolveHub.UI.Forms
                 FlatStyle     = FlatStyle.Flat,
                 DropDownStyle = ComboBoxStyle.DropDownList
             };
-            _cmbRole.Items.AddRange(["Student", "Floor Incharge", "Resident Tutor (RT)", "Senior Warden"]);
+            _cmbRole.Items.AddRange(["Student", "Floor Incharge", "Resident Tutor (RT)", "Senior Warden", "Admin"]);
             _cmbRole.SelectedIndex = 0;
             _cmbRole.SelectedIndexChanged += (_, _) => UpdateRoleFields();
             layout.Controls.Add(_cmbRole);
@@ -206,6 +206,17 @@ namespace ResolveHub.UI.Forms
                 _txtRoom.Visible              = true;
                 _txtRoom.PlaceholderText      = "e.g. SW-Office";
             }
+            else if (roleIndex == 4)
+            {
+                _lblIdCaption.Text            = "Admin ID *";
+                _txtStudentId.PlaceholderText = "ADM-01";
+                _lblEmailHint.Text            = $"UET Email * (must end with {AppSettings.InstitutionEmailDomain})";
+                _txtEmail.PlaceholderText     = "admin@uet.edu.pk";
+                _lblRoomCap.Text              = $"Office / Desk * (Max {AppSettings.MaxAdmins} Admin)";
+                _cmbFloor.Visible             = false;
+                _txtRoom.Visible              = true;
+                _txtRoom.PlaceholderText      = "e.g. Admin-Office";
+            }
             else
             {
                 _lblIdCaption.Text            = "Student ID *";
@@ -232,6 +243,7 @@ namespace ResolveHub.UI.Forms
                     1 => UserRole.FloorIncharge,
                     2 => UserRole.ResidentTutor,
                     3 => UserRole.SeniorWarden,
+                    4 => UserRole.Admin,
                     _ => UserRole.Student
                 };
                 bool isIncharge  = role == UserRole.FloorIncharge;
@@ -334,6 +346,16 @@ namespace ResolveHub.UI.Forms
                         return;
                     }
                 }
+                else if (role == UserRole.Admin)
+                {
+                    bool adminExists = await Task.Run(() => _db.HostelHasActiveAdmin(hostel));
+                    int  adminCount  = await Task.Run(() => _db.GetAdminCount());
+                    if (adminExists || adminCount >= AppSettings.MaxAdmins)
+                    {
+                        ShowError($"Maximum limit of {AppSettings.MaxAdmins} Admin account reached.");
+                        return;
+                    }
+                }
 
                 bool emailExists     = await Task.Run(() => _db.EmailExists(email));
                 bool studentIdExists = await Task.Run(() => _db.StudentIdExists(studentId));
@@ -351,6 +373,7 @@ namespace ResolveHub.UI.Forms
                         UserRole.FloorIncharge => "This Staff / Incharge ID is already registered.",
                         UserRole.ResidentTutor => "This Staff / RT ID is already registered.",
                         UserRole.SeniorWarden  => "This Staff / Warden ID is already registered.",
+                        UserRole.Admin         => "This Admin ID is already registered.",
                         _                      => "This Student ID is already registered."
                     });
                     return;

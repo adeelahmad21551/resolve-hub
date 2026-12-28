@@ -7,7 +7,8 @@ namespace ResolveHub.Core.Models
         Student       = 0,
         FloorIncharge = 1,
         ResidentTutor = 2,
-        SeniorWarden  = 3
+        SeniorWarden  = 3,
+        Admin         = 4
     }
 
     public class User

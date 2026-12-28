@@ -45,7 +45,8 @@ LoginForm
   │                   ├── UserRole.Student       → StudentDashboardForm(db, user)
   │                   ├── UserRole.FloorIncharge → FloorInchargeDashboardForm(db, user)
   │                   ├── UserRole.ResidentTutor → RtDashboardForm(db, user)
-  │                   └── UserRole.SeniorWarden  → SeniorWardenDashboardForm(db, user)
+  │                   ├── UserRole.SeniorWarden  → SeniorWardenDashboardForm(db, user)
+  │                   └── UserRole.Admin         → AdminDashboardForm(db, user)
   │                   LoginForm.Hide() (restored on LoggedOut event)
   │
   └── "Register here" link → RegisterForm.ShowDialog()
@@ -66,7 +67,8 @@ RegisterForm
   │     │     ├── Student: 4-digit admission year prefix, age <= MaxStudentAgeYears (5)
   │     │     ├── FloorIncharge: max 3 active (1 per floor: Floor 1–3)
   │     │     ├── ResidentTutor: max 1 active per hostel (Hostel A)
-  │     │     └── SeniorWarden:  max 1 active per hostel (Hostel A)
+  │     │     ├── SeniorWarden:  max 1 active per hostel (Hostel A)
+  │     │     └── Admin:         max 1 active system-wide
   │     ├── Task.Run → DatabaseService.EmailExists(email)
   │     ├── Task.Run → DatabaseService.StudentIdExists(studentId)
   │     ├── Task.Run → SecureHasher.Hash(password)
@@ -247,9 +249,47 @@ SeniorWardenDashboardForm(db, user)
 
 ---
 
+## 10. Admin System Control, User Lifecycle, Diagnostics & Maintenance Flow
+
+```
+AdminDashboardForm(db, user)
+  │
+  ├── ReloadData()
+  │     ├── DatabaseService.GetAllComplaints() → ingest into ComplaintEngine
+  │     ├── DatabaseService.GetAllUsers(includeInactive: true)
+  │     ├── DatabaseService.GetAllComplaintRemarks()
+  │     ├── DatabaseService.GetSystemAuditLogs(500)
+  │     ├── DatabaseService.GetAllAuthoritySummaries()
+  │     ├── DatabaseService.GetNetworkDevices()
+  │     └── DatabaseService.GetDatabaseStats()
+  │
+  ├── User Management (all 5 roles)
+  │     ├── CreateUser() / AdminUpdateUser() / SetUserActiveStatus()
+  │     ├── Password Reset (SecureHasher.Hash PBKDF2)
+  │     └── Safety guards: no self-deactivation, no removing last active Admin, quota enforcement
+  │
+  ├── Complaint Governance
+  │     ├── AssignComplaintToUser() / UpdateComplaintUrgency() / UpdateComplaintWithRemark()
+  │     └── DeleteComplaint() ← transactional cascade delete + SystemAuditLogs entry
+  │
+  ├── Network & Server Diagnostics
+  │     ├── LocalTcpClient.SendAsync("PING" / "STATUS") → live socket RTT ms
+  │     └── System.Net.NetworkInformation.Ping → AP/router latency & packet loss saved to NetworkDevices
+  │
+  ├── Database & Storage Maintenance
+  │     ├── BackupDatabase()           ← SQLite VACUUM INTO hot backup
+  │     ├── OptimizeDatabase()         ← PRAGMA optimize + VACUUM
+  │     └── DeleteOrphanedUploadFiles()
+  │
+  └── System Audit Trail
+        └── LogSystemAudit() → persistent SystemAuditLogs table (viewed + CSV exportable)
+```
+
 ---
 
-## 10. System Capacity & Concurrency Analysis
+---
+
+## 11. System Capacity & Concurrency Analysis
 
 ### How Many Users Can the System Handle at a Time?
 
@@ -264,18 +304,19 @@ SeniorWardenDashboardForm(db, user)
 
 ---
 
-## 11. File & Namespace Map
+## 12. File & Namespace Map
 
 ```
 ResolveHub/
 ├── Program.cs                         ← Entry point
 ├── Config/
-│   └── AppSettings.cs                 ← All constants / paths
+│   └── AppSettings.cs                 ← All constants / paths / role quotas
 ├── Core/
 │   ├── Models/
+│   │   ├── AdminModels.cs                ← SystemAuditLog, NetworkDevice & DatabaseStats models
 │   │   ├── Complaint.cs                  ← Domain model + priority formula + ImageData BLOB + Assignee
 │   │   ├── ComplaintRemark.cs            ← Audit remark, StudentSummary & StaffSummary models
-│   │   └── User.cs                       ← User domain model + UserRole (Student, FI, RT, SeniorWarden)
+│   │   └── User.cs                       ← User domain model + UserRole (Student, FI, RT, SeniorWarden, Admin)
 │   ├── Security/
 │   │   └── SecureHasher.cs               ← PBKDF2 hash + verify
 │   ├── DataStructures/
@@ -285,7 +326,7 @@ ResolveHub/
 │   └── Engine/
 │       └── ComplaintEngine.cs            ← Orchestrates all 3 DSA structures
 ├── Data/
-│   └── DatabaseService.cs                ← SQLite DAL (thread-locked, quotas, remarks, staff & student queries)
+│   └── DatabaseService.cs                ← SQLite DAL (thread-locked, quotas, remarks, audit, devices, DB maintenance)
 ├── Network/
 │   ├── LocalTcpServer.cs                 ← Async loopback TCP server
 │   └── LocalTcpClient.cs                 ← Stateless async TCP client
@@ -293,12 +334,13 @@ ResolveHub/
 │   ├── Theme/
 │   │   └── AppTheme.cs                   ← Colours, fonts, control factories
 │   └── Forms/
-│       ├── LoginForm.cs                  ← Auth gate + window state preservation + 4-role routing
-│       ├── RegisterForm.cs               ← Student, FI (max 3), RT (max 1) & Senior Warden (max 1) registration
+│       ├── LoginForm.cs                  ← Auth gate + window state preservation + 5-role routing
+│       ├── RegisterForm.cs               ← Student, FI (max 3), RT (max 1), Senior Warden (max 1) & Admin (max 1)
 │       ├── StudentDashboardForm.cs       ← Student shell: sidebar, sign out, merged log, image intake
 │       ├── FloorInchargeDashboardForm.cs ← Floor Incharge shell: Max-Heap queue, Trie search, status updates
 │       ├── RtDashboardForm.cs            ← Resident Tutor shell: management, emergency, student info, history, profile
-│       └── SeniorWardenDashboardForm.cs  ← Senior Warden shell: overview, delegation, SLA, staff, analytics, CSV, audit
+│       ├── SeniorWardenDashboardForm.cs  ← Senior Warden shell: overview, delegation, SLA, staff, analytics, CSV, audit
+│       └── AdminDashboardForm.cs         ← Admin shell: control center, user CRUD, complaints, network ping, DB ops, audit
 └── Docs/
     ├── DECISIONS.md                      ← Architecture decision log
     └── FLOW.md                           ← Execution flow & capacity analysis
