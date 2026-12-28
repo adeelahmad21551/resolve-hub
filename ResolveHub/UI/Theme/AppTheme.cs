@@ -86,6 +86,7 @@ namespace ResolveHub.UI.Theme
                 Cursor          = Cursors.Hand,
                 TextAlign       = ContentAlignment.MiddleCenter,
                 Padding         = new Padding(16, 6, 16, 6),
+                UseMnemonic     = false,
                 UseVisualStyleBackColor = false
             };
             btn.FlatAppearance.BorderSize  = 0;
@@ -105,6 +106,7 @@ namespace ResolveHub.UI.Theme
                 Font      = FontButton,
                 Height    = ComfortableButtonHeight,
                 MinimumSize = new Size(80, ComfortableButtonHeight),
+                UseMnemonic = false,
                 Cursor    = Cursors.Hand
             };
             btn.FlatAppearance.BorderColor = Primary;
@@ -142,10 +144,11 @@ namespace ResolveHub.UI.Theme
         {
             return new Label
             {
-                Text      = text,
-                Font      = FontHeading3,
-                ForeColor = TextDark,
-                AutoSize  = true
+                Text        = text,
+                Font        = FontHeading3,
+                ForeColor   = TextDark,
+                UseMnemonic = false,
+                AutoSize    = true
             };
         }
 
@@ -153,10 +156,11 @@ namespace ResolveHub.UI.Theme
         {
             return new Label
             {
-                Text      = text,
-                Font      = FontLabel,
-                ForeColor = TextMedium,
-                AutoSize  = true
+                Text        = text,
+                Font        = FontLabel,
+                ForeColor   = TextMedium,
+                UseMnemonic = false,
+                AutoSize    = true
             };
         }
 
@@ -178,6 +182,7 @@ namespace ResolveHub.UI.Theme
                 ForeColor = color,
                 AutoSize  = true,
                 BackColor = Color.Transparent,
+                UseMnemonic = false,
                 UseCompatibleTextRendering = false,
                 Margin    = Padding.Empty,
                 Padding   = new Padding(0, 1, 0, 2)

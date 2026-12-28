@@ -11,12 +11,14 @@ namespace ResolveHub.Data
     public class DatabaseService : IDisposable
     {
         private readonly SqliteConnection _connection;
+        private readonly string _dbPath;
         private readonly object _lock = new();
         private bool _disposed;
 
         public DatabaseService(string? dbPath = null)
         {
             string resolvedPath = dbPath ?? AppSettings.DatabasePath;
+            _dbPath = resolvedPath;
             Directory.CreateDirectory(Path.GetDirectoryName(resolvedPath)!);
             Directory.CreateDirectory(AppSettings.UploadsDirectory);
 
@@ -103,9 +105,33 @@ namespace ResolveHub.Data
                         CreatedAt      TEXT    NOT NULL DEFAULT (datetime('now'))
                     );
 
+                    CREATE TABLE IF NOT EXISTS SystemAuditLogs (
+                        Id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                        ActorId    INTEGER,
+                        ActorName  TEXT    NOT NULL DEFAULT '',
+                        ActorRole  TEXT    NOT NULL DEFAULT '',
+                        Action     TEXT    NOT NULL,
+                        Target     TEXT    NOT NULL DEFAULT '',
+                        Details    TEXT    NOT NULL DEFAULT '',
+                        CreatedAt  TEXT    NOT NULL DEFAULT (datetime('now'))
+                    );
+
+                    CREATE TABLE IF NOT EXISTS NetworkDevices (
+                        Id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                        HostelName    TEXT    NOT NULL,
+                        FloorName     TEXT    NOT NULL,
+                        DeviceLabel   TEXT    NOT NULL,
+                        IpAddress     TEXT    NOT NULL,
+                        LastLatencyMs REAL,
+                        LastLossPct   INTEGER,
+                        LastStatus    TEXT    NOT NULL DEFAULT 'Untested',
+                        LastCheckedAt TEXT
+                    );
+
                     CREATE INDEX IF NOT EXISTS idx_complaints_student ON Complaints(StudentId);
                     CREATE INDEX IF NOT EXISTS idx_complaints_status  ON Complaints(Status);
                     CREATE INDEX IF NOT EXISTS idx_remarks_complaint  ON ComplaintRemarks(ComplaintId);
+                    CREATE INDEX IF NOT EXISTS idx_audit_created      ON SystemAuditLogs(CreatedAt);
                 ");
 
                 TryAddColumn("ALTER TABLE Complaints ADD COLUMN ImageData BLOB;");
@@ -148,6 +174,12 @@ namespace ResolveHub.Data
                     int current = GetUserCountByRoleInternal(UserRole.SeniorWarden);
                     if (current >= AppSettings.MaxSeniorWardens)
                         throw new InvalidOperationException($"Maximum limit of {AppSettings.MaxSeniorWardens} Senior Warden(s) has been reached.");
+                }
+                else if (user.Role == UserRole.Admin)
+                {
+                    int current = GetUserCountByRoleInternal(UserRole.Admin);
+                    if (current >= AppSettings.MaxAdmins)
+                        throw new InvalidOperationException($"Maximum limit of {AppSettings.MaxAdmins} Admin account(s) has been reached.");
                 }
 
                 ExecuteNonQuery(@"
@@ -225,6 +257,216 @@ namespace ResolveHub.Data
         public int GetResidentTutorCount() => GetUserCountByRole(UserRole.ResidentTutor);
 
         public int GetSeniorWardenCount() => GetUserCountByRole(UserRole.SeniorWarden);
+
+        public int GetAdminCount() => GetUserCountByRole(UserRole.Admin);
+
+        public bool HostelHasActiveAdmin(string hostelName)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                long count = (long)(ExecuteScalar(
+                    "SELECT COUNT(*) FROM Users WHERE Role = @role AND IsActive = 1 AND LOWER(HostelName) = LOWER(@hostel);",
+                    new SqliteParameter("@role", (int)UserRole.Admin),
+                    new SqliteParameter("@hostel", hostelName)) ?? 0L);
+                return count > 0;
+            }
+        }
+
+        public List<User> GetAllUsers(bool includeInactive = true)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                string sql = includeInactive
+                    ? "SELECT * FROM Users ORDER BY Role DESC, IsActive DESC, FullName ASC;"
+                    : "SELECT * FROM Users WHERE IsActive = 1 ORDER BY Role DESC, FullName ASC;";
+
+                using var cmd = CreateCommand(sql);
+                var list = new List<User>();
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read()) list.Add(MapUser(reader));
+                return list;
+            }
+        }
+
+        public User? GetUserById(int userId)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var cmd = CreateCommand("SELECT * FROM Users WHERE Id = @id;", new SqliteParameter("@id", userId));
+                using var reader = cmd.ExecuteReader();
+                return reader.Read() ? MapUser(reader) : null;
+            }
+        }
+
+        public bool EmailExistsForOtherUser(string email, int excludeUserId)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                long count = (long)(ExecuteScalar(
+                    "SELECT COUNT(*) FROM Users WHERE LOWER(Email) = LOWER(@email) AND Id <> @id;",
+                    new SqliteParameter("@email", email),
+                    new SqliteParameter("@id", excludeUserId)) ?? 0L);
+                return count > 0;
+            }
+        }
+
+        public void AdminUpdateUser(int userId, string fullName, string email, string roomNumber, string? newPasswordHash = null)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                User? target = null;
+                using (var find = CreateCommand("SELECT * FROM Users WHERE Id = @id;", new SqliteParameter("@id", userId)))
+                using (var r = find.ExecuteReader())
+                {
+                    if (r.Read()) target = MapUser(r);
+                }
+
+                if (target is null)
+                    throw new InvalidOperationException("User account was not found.");
+
+                long dupEmail = (long)(ExecuteScalar(
+                    "SELECT COUNT(*) FROM Users WHERE LOWER(Email) = LOWER(@email) AND Id <> @id;",
+                    new SqliteParameter("@email", email),
+                    new SqliteParameter("@id", userId)) ?? 0L);
+                if (dupEmail > 0)
+                    throw new InvalidOperationException("Another account already uses this email address.");
+
+                if (target.Role == UserRole.FloorIncharge && target.IsActive)
+                {
+                    long floorOccupied = (long)(ExecuteScalar(
+                        "SELECT COUNT(*) FROM Users WHERE Role = @role AND IsActive = 1 AND LOWER(RoomNumber) = LOWER(@floor) AND Id <> @id;",
+                        new SqliteParameter("@role", (int)UserRole.FloorIncharge),
+                        new SqliteParameter("@floor", roomNumber),
+                        new SqliteParameter("@id", userId)) ?? 0L);
+                    if (floorOccupied > 0)
+                        throw new InvalidOperationException($"{roomNumber} already has an active Floor Incharge.");
+                }
+
+                using var tx = _connection.BeginTransaction();
+                using (var upd = _connection.CreateCommand())
+                {
+                    upd.Transaction = tx;
+                    upd.CommandText = newPasswordHash is null
+                        ? "UPDATE Users SET FullName = @name, Email = @email, RoomNumber = @room WHERE Id = @id;"
+                        : "UPDATE Users SET FullName = @name, Email = @email, RoomNumber = @room, PasswordHash = @hash WHERE Id = @id;";
+                    upd.Parameters.AddWithValue("@name", fullName);
+                    upd.Parameters.AddWithValue("@email", email);
+                    upd.Parameters.AddWithValue("@room", roomNumber);
+                    upd.Parameters.AddWithValue("@id", userId);
+                    if (newPasswordHash is not null)
+                        upd.Parameters.AddWithValue("@hash", newPasswordHash);
+                    upd.ExecuteNonQuery();
+                }
+
+                using (var syncAssignee = _connection.CreateCommand())
+                {
+                    syncAssignee.Transaction = tx;
+                    syncAssignee.CommandText = "UPDATE Complaints SET AssignedToName = @name WHERE AssignedToId = @id;";
+                    syncAssignee.Parameters.AddWithValue("@name", fullName);
+                    syncAssignee.Parameters.AddWithValue("@id", userId);
+                    syncAssignee.ExecuteNonQuery();
+                }
+
+                using (var syncStudent = _connection.CreateCommand())
+                {
+                    syncStudent.Transaction = tx;
+                    syncStudent.CommandText = "UPDATE Complaints SET StudentName = @name WHERE StudentId = @id;";
+                    syncStudent.Parameters.AddWithValue("@name", fullName);
+                    syncStudent.Parameters.AddWithValue("@id", userId);
+                    syncStudent.ExecuteNonQuery();
+                }
+
+                using (var syncRemarks = _connection.CreateCommand())
+                {
+                    syncRemarks.Transaction = tx;
+                    syncRemarks.CommandText = "UPDATE ComplaintRemarks SET AuthorName = @name WHERE AuthorId = @id;";
+                    syncRemarks.Parameters.AddWithValue("@name", fullName);
+                    syncRemarks.Parameters.AddWithValue("@id", userId);
+                    syncRemarks.ExecuteNonQuery();
+                }
+
+                tx.Commit();
+            }
+        }
+
+        public List<StaffSummary> GetAllAuthoritySummaries()
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var cmd = CreateCommand(@"
+                    SELECT
+                        u.Id,
+                        u.FullName,
+                        u.StudentId,
+                        u.Email,
+                        u.HostelName,
+                        u.RoomNumber,
+                        u.Role,
+                        u.IsActive,
+                        u.CreatedAt,
+                        (SELECT COUNT(*) FROM Complaints c WHERE c.AssignedToId = u.Id) AS AssignedTotal,
+                        (SELECT COUNT(*) FROM Complaints c WHERE c.AssignedToId = u.Id AND c.Status IN (0, 1)) AS AssignedActive,
+                        (SELECT COUNT(*) FROM Complaints c WHERE c.AssignedToId = u.Id AND c.Status = 2) AS AssignedResolved,
+                        (SELECT COUNT(*) FROM ComplaintRemarks r WHERE r.AuthorId = u.Id) AS RemarksCount
+                    FROM Users u
+                    WHERE u.Role IN (@fi, @rt, @sw, @ad)
+                    ORDER BY u.IsActive DESC, u.Role DESC, u.RoomNumber ASC, u.FullName ASC;",
+                    new SqliteParameter("@fi", (int)UserRole.FloorIncharge),
+                    new SqliteParameter("@rt", (int)UserRole.ResidentTutor),
+                    new SqliteParameter("@sw", (int)UserRole.SeniorWarden),
+                    new SqliteParameter("@ad", (int)UserRole.Admin));
+
+                var list = new List<StaffSummary>();
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    list.Add(new StaffSummary
+                    {
+                        Id               = reader.GetInt32(reader.GetOrdinal("Id")),
+                        FullName         = reader.GetString(reader.GetOrdinal("FullName")),
+                        StaffId          = reader.GetString(reader.GetOrdinal("StudentId")),
+                        Email            = reader.GetString(reader.GetOrdinal("Email")),
+                        HostelName       = reader.GetString(reader.GetOrdinal("HostelName")),
+                        Assignment       = reader.GetString(reader.GetOrdinal("RoomNumber")),
+                        Role             = (UserRole)reader.GetInt32(reader.GetOrdinal("Role")),
+                        IsActive         = reader.GetInt32(reader.GetOrdinal("IsActive")) == 1,
+                        CreatedAt        = ParseUtcDate(reader.GetString(reader.GetOrdinal("CreatedAt"))),
+                        AssignedTotal    = reader.GetInt32(reader.GetOrdinal("AssignedTotal")),
+                        AssignedActive   = reader.GetInt32(reader.GetOrdinal("AssignedActive")),
+                        AssignedResolved = reader.GetInt32(reader.GetOrdinal("AssignedResolved")),
+                        RemarksCount     = reader.GetInt32(reader.GetOrdinal("RemarksCount"))
+                    });
+                }
+                return list;
+            }
+        }
+
+        public List<User> GetAllActiveAuthorities()
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var cmd = CreateCommand(@"
+                    SELECT * FROM Users
+                    WHERE Role IN (@fi, @rt, @sw, @ad) AND IsActive = 1
+                    ORDER BY Role DESC, RoomNumber ASC, FullName ASC;",
+                    new SqliteParameter("@fi", (int)UserRole.FloorIncharge),
+                    new SqliteParameter("@rt", (int)UserRole.ResidentTutor),
+                    new SqliteParameter("@sw", (int)UserRole.SeniorWarden),
+                    new SqliteParameter("@ad", (int)UserRole.Admin));
+
+                var list = new List<User>();
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read()) list.Add(MapUser(reader));
+                return list;
+            }
+        }
 
         public bool HostelHasActiveSeniorWarden(string hostelName)
         {
@@ -370,6 +612,18 @@ namespace ResolveHub.Data
                         if (current >= AppSettings.MaxSeniorWardens)
                             throw new InvalidOperationException($"Cannot reactivate: maximum limit of {AppSettings.MaxSeniorWardens} active Senior Warden reached.");
                     }
+                    else if (target.Role == UserRole.Admin)
+                    {
+                        int current = GetUserCountByRoleInternal(UserRole.Admin);
+                        if (current >= AppSettings.MaxAdmins)
+                            throw new InvalidOperationException($"Cannot reactivate: maximum limit of {AppSettings.MaxAdmins} active Admin account reached.");
+                    }
+                }
+                else if (!isActive && target.IsActive && target.Role == UserRole.Admin)
+                {
+                    int current = GetUserCountByRoleInternal(UserRole.Admin);
+                    if (current <= 1)
+                        throw new InvalidOperationException("Cannot deactivate the last active Admin account.");
                 }
 
                 ExecuteNonQuery(
@@ -820,6 +1074,300 @@ namespace ResolveHub.Data
                 while (reader.Read()) list.Add(MapComplaintRemark(reader));
                 return list;
             }
+        }
+
+        public void DeleteComplaint(int complaintId)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var tx = _connection.BeginTransaction();
+                using (var delSup = _connection.CreateCommand())
+                {
+                    delSup.Transaction = tx;
+                    delSup.CommandText = "DELETE FROM ComplaintSupporters WHERE ComplaintId = @cid;";
+                    delSup.Parameters.AddWithValue("@cid", complaintId);
+                    delSup.ExecuteNonQuery();
+                }
+                using (var delRem = _connection.CreateCommand())
+                {
+                    delRem.Transaction = tx;
+                    delRem.CommandText = "DELETE FROM ComplaintRemarks WHERE ComplaintId = @cid;";
+                    delRem.Parameters.AddWithValue("@cid", complaintId);
+                    delRem.ExecuteNonQuery();
+                }
+                using (var delComp = _connection.CreateCommand())
+                {
+                    delComp.Transaction = tx;
+                    delComp.CommandText = "DELETE FROM Complaints WHERE Id = @cid;";
+                    delComp.Parameters.AddWithValue("@cid", complaintId);
+                    delComp.ExecuteNonQuery();
+                }
+                tx.Commit();
+            }
+        }
+
+        public List<ComplaintRemark> GetAllComplaintRemarks()
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var cmd = CreateCommand(@"
+                    SELECT * FROM ComplaintRemarks
+                    ORDER BY CreatedAt DESC, Id DESC;");
+
+                var list = new List<ComplaintRemark>();
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read()) list.Add(MapComplaintRemark(reader));
+                return list;
+            }
+        }
+
+        public void LogSystemAudit(
+            int? actorId,
+            string actorName,
+            string actorRole,
+            string action,
+            string target,
+            string details)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                ExecuteNonQuery(@"
+                    INSERT INTO SystemAuditLogs (ActorId, ActorName, ActorRole, Action, Target, Details, CreatedAt)
+                    VALUES (@aid, @aname, @arole, @action, @target, @details, @created);",
+                    new SqliteParameter("@aid",     (object?)actorId ?? DBNull.Value),
+                    new SqliteParameter("@aname",   actorName ?? ""),
+                    new SqliteParameter("@arole",   actorRole ?? ""),
+                    new SqliteParameter("@action",  action ?? ""),
+                    new SqliteParameter("@target",  target ?? ""),
+                    new SqliteParameter("@details", details ?? ""),
+                    new SqliteParameter("@created", DateTime.UtcNow.ToString("o")));
+            }
+        }
+
+        public List<SystemAuditLog> GetSystemAuditLogs(int limit = 500)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var cmd = CreateCommand(
+                    "SELECT * FROM SystemAuditLogs ORDER BY CreatedAt DESC, Id DESC LIMIT @limit;",
+                    new SqliteParameter("@limit", limit));
+
+                var list = new List<SystemAuditLog>();
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    int aidOrd = reader.GetOrdinal("ActorId");
+                    list.Add(new SystemAuditLog
+                    {
+                        Id        = reader.GetInt32(reader.GetOrdinal("Id")),
+                        ActorId   = reader.IsDBNull(aidOrd) ? null : reader.GetInt32(aidOrd),
+                        ActorName = reader.GetString(reader.GetOrdinal("ActorName")),
+                        ActorRole = reader.GetString(reader.GetOrdinal("ActorRole")),
+                        Action    = reader.GetString(reader.GetOrdinal("Action")),
+                        Target    = reader.GetString(reader.GetOrdinal("Target")),
+                        Details   = reader.GetString(reader.GetOrdinal("Details")),
+                        CreatedAt = ParseUtcDate(reader.GetString(reader.GetOrdinal("CreatedAt")))
+                    });
+                }
+                return list;
+            }
+        }
+
+        public List<NetworkDevice> GetNetworkDevices()
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                using var cmd = CreateCommand("SELECT * FROM NetworkDevices ORDER BY HostelName ASC, FloorName ASC, DeviceLabel ASC;");
+                var list = new List<NetworkDevice>();
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    int latOrd  = reader.GetOrdinal("LastLatencyMs");
+                    int lossOrd = reader.GetOrdinal("LastLossPct");
+                    int chkOrd  = reader.GetOrdinal("LastCheckedAt");
+                    list.Add(new NetworkDevice
+                    {
+                        Id            = reader.GetInt32(reader.GetOrdinal("Id")),
+                        HostelName    = reader.GetString(reader.GetOrdinal("HostelName")),
+                        FloorName     = reader.GetString(reader.GetOrdinal("FloorName")),
+                        DeviceLabel   = reader.GetString(reader.GetOrdinal("DeviceLabel")),
+                        IpAddress     = reader.GetString(reader.GetOrdinal("IpAddress")),
+                        LastLatencyMs = reader.IsDBNull(latOrd) ? null : reader.GetDouble(latOrd),
+                        LastLossPct   = reader.IsDBNull(lossOrd) ? null : reader.GetInt32(lossOrd),
+                        LastStatus    = reader.GetString(reader.GetOrdinal("LastStatus")),
+                        LastCheckedAt = reader.IsDBNull(chkOrd) ? null : ParseUtcDate(reader.GetString(chkOrd))
+                    });
+                }
+                return list;
+            }
+        }
+
+        public int UpsertNetworkDevice(NetworkDevice device)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                if (device.Id > 0)
+                {
+                    ExecuteNonQuery(@"
+                        UPDATE NetworkDevices
+                        SET HostelName = @hostel, FloorName = @floor, DeviceLabel = @label, IpAddress = @ip
+                        WHERE Id = @id;",
+                        new SqliteParameter("@hostel", device.HostelName),
+                        new SqliteParameter("@floor",  device.FloorName),
+                        new SqliteParameter("@label",  device.DeviceLabel),
+                        new SqliteParameter("@ip",     device.IpAddress),
+                        new SqliteParameter("@id",     device.Id));
+                    return device.Id;
+                }
+
+                ExecuteNonQuery(@"
+                    INSERT INTO NetworkDevices (HostelName, FloorName, DeviceLabel, IpAddress, LastStatus)
+                    VALUES (@hostel, @floor, @label, @ip, 'Untested');",
+                    new SqliteParameter("@hostel", device.HostelName),
+                    new SqliteParameter("@floor",  device.FloorName),
+                    new SqliteParameter("@label",  device.DeviceLabel),
+                    new SqliteParameter("@ip",     device.IpAddress));
+                return (int)(long)(ExecuteScalar("SELECT last_insert_rowid();") ?? 0L);
+            }
+        }
+
+        public void UpdateNetworkDevicePing(int deviceId, double? avgLatencyMs, int lossPct, string status)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                ExecuteNonQuery(@"
+                    UPDATE NetworkDevices
+                    SET LastLatencyMs = @lat,
+                        LastLossPct   = @loss,
+                        LastStatus    = @status,
+                        LastCheckedAt = @checked
+                    WHERE Id = @id;",
+                    new SqliteParameter("@lat",     (object?)avgLatencyMs ?? DBNull.Value),
+                    new SqliteParameter("@loss",    lossPct),
+                    new SqliteParameter("@status",  status),
+                    new SqliteParameter("@checked", DateTime.UtcNow.ToString("o")),
+                    new SqliteParameter("@id",      deviceId));
+            }
+        }
+
+        public void DeleteNetworkDevice(int deviceId)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                ExecuteNonQuery("DELETE FROM NetworkDevices WHERE Id = @id;", new SqliteParameter("@id", deviceId));
+            }
+        }
+
+        public DatabaseStats GetDatabaseStats()
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                long dbSize = File.Exists(_dbPath) ? new FileInfo(_dbPath).Length : 0;
+
+                int uploadCount = 0;
+                long uploadBytes = 0;
+                if (Directory.Exists(AppSettings.UploadsDirectory))
+                {
+                    var files = Directory.GetFiles(AppSettings.UploadsDirectory);
+                    uploadCount = files.Length;
+                    foreach (var f in files)
+                    {
+                        try { uploadBytes += new FileInfo(f).Length; } catch { }
+                    }
+                }
+
+                return new DatabaseStats
+                {
+                    DatabasePath        = _dbPath,
+                    DatabaseSizeBytes   = dbSize,
+                    UploadsPath         = AppSettings.UploadsDirectory,
+                    UploadsFileCount    = uploadCount,
+                    UploadsSizeBytes    = uploadBytes,
+                    TotalUsers          = (int)(long)(ExecuteScalar("SELECT COUNT(*) FROM Users;") ?? 0L),
+                    ActiveUsers         = (int)(long)(ExecuteScalar("SELECT COUNT(*) FROM Users WHERE IsActive = 1;") ?? 0L),
+                    TotalComplaints     = (int)(long)(ExecuteScalar("SELECT COUNT(*) FROM Complaints;") ?? 0L),
+                    TotalSupporters     = (int)(long)(ExecuteScalar("SELECT COUNT(*) FROM ComplaintSupporters;") ?? 0L),
+                    TotalRemarks        = (int)(long)(ExecuteScalar("SELECT COUNT(*) FROM ComplaintRemarks;") ?? 0L),
+                    TotalAuditLogs      = (int)(long)(ExecuteScalar("SELECT COUNT(*) FROM SystemAuditLogs;") ?? 0L),
+                    TotalNetworkDevices = (int)(long)(ExecuteScalar("SELECT COUNT(*) FROM NetworkDevices;") ?? 0L)
+                };
+            }
+        }
+
+        public void BackupDatabase(string destinationPath)
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                if (File.Exists(destinationPath))
+                    File.Delete(destinationPath);
+
+                string safePath = destinationPath.Replace("'", "''");
+                ExecuteNonQuery($"VACUUM INTO '{safePath}';");
+            }
+        }
+
+        public void OptimizeDatabase()
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                ExecuteNonQuery("PRAGMA optimize;");
+                ExecuteNonQuery("VACUUM;");
+            }
+        }
+
+        public List<string> GetOrphanedUploadFiles()
+        {
+            lock (_lock)
+            {
+                EnsureConnectionOpen();
+                var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using (var cmd = CreateCommand("SELECT ImagePath FROM Complaints WHERE ImagePath IS NOT NULL AND ImagePath <> '';"))
+                using (var reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        string p = reader.GetString(0);
+                        referenced.Add(Path.GetFullPath(p));
+                    }
+                }
+
+                var orphans = new List<string>();
+                if (!Directory.Exists(AppSettings.UploadsDirectory)) return orphans;
+
+                foreach (var file in Directory.GetFiles(AppSettings.UploadsDirectory))
+                {
+                    if (!referenced.Contains(Path.GetFullPath(file)))
+                        orphans.Add(file);
+                }
+                return orphans;
+            }
+        }
+
+        public int DeleteOrphanedUploadFiles()
+        {
+            var orphans = GetOrphanedUploadFiles();
+            int deleted = 0;
+            foreach (var file in orphans)
+            {
+                try
+                {
+                    File.Delete(file);
+                    deleted++;
+                }
+                catch { }
+            }
+            return deleted;
         }
 
         public List<ComplaintRemark> GetAllComplaintRemarksForHostel(string hostelName)

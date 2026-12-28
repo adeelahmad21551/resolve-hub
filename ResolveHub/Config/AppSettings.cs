@@ -14,6 +14,7 @@ namespace ResolveHub.Config
         public const int    MaxFloorIncharges      = 3;
         public const int    MaxResidentTutors      = 1;
         public const int    MaxSeniorWardens       = 1;
+        public const int    MaxAdmins              = 1;
         public const int    OverdueThresholdHours  = 48;
 
         public static readonly string[] Floors = ["Floor 1", "Floor 2", "Floor 3"];

@@ -330,3 +330,22 @@ Removed initial demo student and complaint auto-seeding. Registration now strict
    - `GetStaffWorkloadSummaries`, `GetAllStaffForHostel`, and `SetUserActiveStatus` (enforcing `MaxFloorIncharges`, `MaxResidentTutors`, `MaxSeniorWardens`, and one-active-incharge-per-floor constraints when reactivating staff accounts).
    - `GetAllStudentsInHostel` (`LEFT JOIN` against `Complaints` and `ComplaintSupporters`) so the Senior Warden sees every active student in the hostel, including those with zero complaints.
 4. Built `SeniorWardenDashboardForm` with 8 executive views: **Overview**, **All Complaints** (with `CategoryTrie` search auto-complete, floor/status/urgency/assignee filters, delegation, urgency escalation, and CSV export), **Emergencies & SLA**, **Staff Supervision**, **Analytics** (custom GDI+ horizontal bar charts with zero external packages + full executive CSV report export), **Students** directory, **Audit & History** (unified `ComplaintRemarks` trail + closed complaints archive), and **Profile**.
+
+---
+
+## D-018 · Admin Control Center, Full User Lifecycle, Network Diagnostics & DB Maintenance
+
+| Field       | Value                                                  |
+|-------------|--------------------------------------------------------|
+| **Date**    | 2026-12-26                                             |
+| **Status**  | Accepted                                               |
+| **Files**   | `AdminDashboardForm.cs`, `AdminModels.cs`, `AppSettings.cs`, `User.cs`, `DatabaseService.cs`, `LoginForm.cs`, `RegisterForm.cs` |
+
+### Decision
+1. Added `UserRole.Admin = 4` as the top-level system administrator role, strictly capped at `AppSettings.MaxAdmins = 1` in both `RegisterForm` and `DatabaseService.CreateUser` (with last-active-Admin deactivation protection in `SetUserActiveStatus`), and routed from `LoginForm`.
+2. Added `Core/Models/AdminModels.cs` containing `SystemAuditLog`, `NetworkDevice`, and `DatabaseStats`.
+3. Extended `DatabaseService` with two new SQLite tables:
+   - `SystemAuditLogs` to persistently record privileged Admin actions (user creation/edit, password reset, activation toggles, complaint deletion, DB backup/vacuum, upload cleanup, exports, and device management).
+   - `NetworkDevices` to store hostel access point/router IP addresses with last ping latency, packet loss percentage, status, and timestamp (supporting the project PDF's Network Issues ping diagnostic requirement).
+4. Added Admin-specific data operations: `GetAllUsers`, `AdminUpdateUser` (syncing names across `Complaints` and `ComplaintRemarks`), `GetAllAuthoritySummaries`, `DeleteComplaint` (transactional cascading delete), `GetDatabaseStats`, `BackupDatabase` (`VACUUM INTO`), `OptimizeDatabase` (`PRAGMA optimize; VACUUM;`), and orphaned upload detection/cleanup.
+5. Built `AdminDashboardForm` following the exact `SeniorWardenDashboardForm` layout and `AppTheme` pattern with 8 views: **Overview**, **User Management**, **All Complaints** (with Admin delete), **Network & Server** (live `LocalTcpClient` PING/STATUS probe + ICMP `Ping` diagnostics), **System Analytics**, **Database & Storage**, **Audit & History**, and **Profile**.
