@@ -2,45 +2,130 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using ResolveHub.Core.Models;
 using ResolveHub.Config;
+using ResolveHub.Network;
 
 namespace ResolveHub.Data
 {
     public class DatabaseService : IDisposable
     {
-        private readonly SqliteConnection _connection;
+        private SqliteConnection? _connection;
         private readonly string _dbPath;
         private readonly object _lock = new();
         private bool _disposed;
+        private bool _localInitialized;
+        private bool _isRemoteMode;
+        private string _remoteHost = AppSettings.TcpHost;
+        private int _remotePort = AppSettings.TcpPort;
+
+        public bool IsRemoteMode => _isRemoteMode;
+        public string RemoteHost => _remoteHost;
+        public int RemotePort    => _remotePort;
 
         public DatabaseService(string? dbPath = null)
         {
-            string resolvedPath = dbPath ?? AppSettings.DatabasePath;
-            _dbPath = resolvedPath;
-            Directory.CreateDirectory(Path.GetDirectoryName(resolvedPath)!);
-            Directory.CreateDirectory(AppSettings.UploadsDirectory);
+            _dbPath = dbPath ?? AppSettings.DatabasePath;
+            EnsureLocalDbInitialized();
+        }
 
-            string connectionString = new SqliteConnectionStringBuilder
+        private DatabaseService(string remoteHost, int remotePort, bool isRemote)
+        {
+            _dbPath       = AppSettings.DatabasePath;
+            _isRemoteMode = isRemote;
+            _remoteHost   = string.IsNullOrWhiteSpace(remoteHost) ? AppSettings.TcpHost : remoteHost.Trim();
+            _remotePort   = remotePort is > 0 and <= 65535 ? remotePort : AppSettings.TcpPort;
+        }
+
+        public static DatabaseService CreateRemote(string host, int port)
+        {
+            var svc = new DatabaseService(host, port, true);
+            AppSettings.ServerHost         = svc._remoteHost;
+            AppSettings.ServerPort         = svc._remotePort;
+            AppSettings.IsRemoteClientMode = true;
+            return svc;
+        }
+
+        public void EnableRemoteClient(string host, int port)
+        {
+            _remoteHost   = string.IsNullOrWhiteSpace(host) ? AppSettings.TcpHost : host.Trim();
+            _remotePort   = port is > 0 and <= 65535 ? port : AppSettings.TcpPort;
+            _isRemoteMode = true;
+            AppSettings.ServerHost         = _remoteHost;
+            AppSettings.ServerPort         = _remotePort;
+            AppSettings.IsRemoteClientMode = true;
+        }
+
+        public void EnableLocalMode()
+        {
+            _isRemoteMode = false;
+            AppSettings.ServerHost         = AppSettings.TcpHost;
+            AppSettings.ServerPort         = AppSettings.TcpPort;
+            AppSettings.IsRemoteClientMode = false;
+            EnsureLocalDbInitialized();
+        }
+
+        private void EnsureLocalDbInitialized()
+        {
+            if (_localInitialized) return;
+            lock (_lock)
             {
-                DataSource = resolvedPath,
-                Mode       = SqliteOpenMode.ReadWriteCreate,
-                Cache      = SqliteCacheMode.Shared
-            }.ToString();
+                if (_localInitialized) return;
+                Directory.CreateDirectory(Path.GetDirectoryName(_dbPath)!);
+                Directory.CreateDirectory(AppSettings.UploadsDirectory);
 
-            _connection = new SqliteConnection(connectionString);
-            _connection.Open();
+                string connectionString = new SqliteConnectionStringBuilder
+                {
+                    DataSource = _dbPath,
+                    Mode       = SqliteOpenMode.ReadWriteCreate,
+                    Cache      = SqliteCacheMode.Shared
+                }.ToString();
 
+                _connection = new SqliteConnection(connectionString);
+                _connection.Open();
+                _localInitialized = true;
+            }
             RunMigrations();
         }
 
         private void EnsureConnectionOpen()
         {
-            if (_connection.State != System.Data.ConnectionState.Open)
+            EnsureLocalDbInitialized();
+            if (_connection!.State != System.Data.ConnectionState.Open)
             {
                 _connection.Open();
             }
+        }
+
+        private T RemoteCall<T>(string method, params object?[] args)
+        {
+            var jsonArgs = new JsonElement[args.Length];
+            for (int i = 0; i < args.Length; i++)
+            {
+                string raw = JsonSerializer.Serialize(args[i], LocalTcpClient.JsonOptions);
+                jsonArgs[i] = JsonDocument.Parse(raw).RootElement;
+            }
+
+            var resp = LocalTcpClient.Send(_remoteHost, _remotePort, "DB_CALL", new
+            {
+                Method = method,
+                Args   = jsonArgs
+            });
+
+            if (!resp.Success)
+                throw new InvalidOperationException(resp.Message);
+
+            if (!resp.Data.HasValue || resp.Data.Value.ValueKind == JsonValueKind.Null)
+                return default!;
+
+            return resp.Data.Value.Deserialize<T>(LocalTcpClient.JsonOptions)!;
+        }
+
+        private void RemoteCallVoid(string method, params object?[] args)
+        {
+            RemoteCall<object?>(method, args);
         }
 
         private void RunMigrations()
@@ -153,6 +238,7 @@ namespace ResolveHub.Data
 
         public int CreateUser(User user)
         {
+            if (_isRemoteMode) return RemoteCall<int>(nameof(CreateUser), user);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -199,6 +285,7 @@ namespace ResolveHub.Data
 
         public User? FindUserByEmail(string email)
         {
+            if (_isRemoteMode) return RemoteCall<User?>(nameof(FindUserByEmail), email);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -213,6 +300,7 @@ namespace ResolveHub.Data
 
         public bool EmailExists(string email)
         {
+            if (_isRemoteMode) return RemoteCall<bool>(nameof(EmailExists), email);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -225,6 +313,7 @@ namespace ResolveHub.Data
 
         public bool StudentIdExists(string studentId)
         {
+            if (_isRemoteMode) return RemoteCall<bool>(nameof(StudentIdExists), studentId);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -237,6 +326,7 @@ namespace ResolveHub.Data
 
         public int GetUserCountByRole(UserRole role)
         {
+            if (_isRemoteMode) return RemoteCall<int>(nameof(GetUserCountByRole), role);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -262,6 +352,7 @@ namespace ResolveHub.Data
 
         public bool HostelHasActiveAdmin(string hostelName)
         {
+            if (_isRemoteMode) return RemoteCall<bool>(nameof(HostelHasActiveAdmin), hostelName);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -275,6 +366,7 @@ namespace ResolveHub.Data
 
         public List<User> GetAllUsers(bool includeInactive = true)
         {
+            if (_isRemoteMode) return RemoteCall<List<User>>(nameof(GetAllUsers), includeInactive);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -292,6 +384,7 @@ namespace ResolveHub.Data
 
         public User? GetUserById(int userId)
         {
+            if (_isRemoteMode) return RemoteCall<User?>(nameof(GetUserById), userId);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -303,6 +396,7 @@ namespace ResolveHub.Data
 
         public bool EmailExistsForOtherUser(string email, int excludeUserId)
         {
+            if (_isRemoteMode) return RemoteCall<bool>(nameof(EmailExistsForOtherUser), email, excludeUserId);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -316,6 +410,7 @@ namespace ResolveHub.Data
 
         public void AdminUpdateUser(int userId, string fullName, string email, string roomNumber, string? newPasswordHash = null)
         {
+            if (_isRemoteMode) { RemoteCallVoid(nameof(AdminUpdateUser), userId, fullName, email, roomNumber, newPasswordHash); return; }
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -347,7 +442,7 @@ namespace ResolveHub.Data
                         throw new InvalidOperationException($"{roomNumber} already has an active Floor Incharge.");
                 }
 
-                using var tx = _connection.BeginTransaction();
+                using var tx = _connection!.BeginTransaction();
                 using (var upd = _connection.CreateCommand())
                 {
                     upd.Transaction = tx;
@@ -396,6 +491,7 @@ namespace ResolveHub.Data
 
         public List<StaffSummary> GetAllAuthoritySummaries()
         {
+            if (_isRemoteMode) return RemoteCall<List<StaffSummary>>(nameof(GetAllAuthoritySummaries));
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -449,6 +545,7 @@ namespace ResolveHub.Data
 
         public List<User> GetAllActiveAuthorities()
         {
+            if (_isRemoteMode) return RemoteCall<List<User>>(nameof(GetAllActiveAuthorities));
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -470,6 +567,7 @@ namespace ResolveHub.Data
 
         public bool HostelHasActiveSeniorWarden(string hostelName)
         {
+            if (_isRemoteMode) return RemoteCall<bool>(nameof(HostelHasActiveSeniorWarden), hostelName);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -483,6 +581,7 @@ namespace ResolveHub.Data
 
         public List<User> GetAllStaffForHostel(string hostelName, bool includeInactive = false)
         {
+            if (_isRemoteMode) return RemoteCall<List<User>>(nameof(GetAllStaffForHostel), hostelName, includeInactive);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -510,6 +609,7 @@ namespace ResolveHub.Data
 
         public List<StaffSummary> GetStaffWorkloadSummaries(string hostelName)
         {
+            if (_isRemoteMode) return RemoteCall<List<StaffSummary>>(nameof(GetStaffWorkloadSummaries), hostelName);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -570,6 +670,7 @@ namespace ResolveHub.Data
 
         public void SetUserActiveStatus(int userId, bool isActive)
         {
+            if (_isRemoteMode) { RemoteCallVoid(nameof(SetUserActiveStatus), userId, isActive); return; }
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -635,6 +736,7 @@ namespace ResolveHub.Data
 
         public bool HostelHasActiveResidentTutor(string hostelName)
         {
+            if (_isRemoteMode) return RemoteCall<bool>(nameof(HostelHasActiveResidentTutor), hostelName);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -648,6 +750,7 @@ namespace ResolveHub.Data
 
         public List<User> GetFloorIncharges()
         {
+            if (_isRemoteMode) return RemoteCall<List<User>>(nameof(GetFloorIncharges));
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -664,6 +767,7 @@ namespace ResolveHub.Data
 
         public bool FloorHasActiveIncharge(string floorName)
         {
+            if (_isRemoteMode) return RemoteCall<bool>(nameof(FloorHasActiveIncharge), floorName);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -677,6 +781,7 @@ namespace ResolveHub.Data
 
         public void DeactivateUser(int userId)
         {
+            if (_isRemoteMode) { RemoteCallVoid(nameof(DeactivateUser), userId); return; }
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -688,6 +793,7 @@ namespace ResolveHub.Data
 
         public int CreateComplaint(Complaint complaint)
         {
+            if (_isRemoteMode) return RemoteCall<int>(nameof(CreateComplaint), complaint);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -724,6 +830,7 @@ namespace ResolveHub.Data
 
         public bool MergeComplaintReport(int complaintId, int studentId)
         {
+            if (_isRemoteMode) return RemoteCall<bool>(nameof(MergeComplaintReport), complaintId, studentId);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -740,7 +847,7 @@ namespace ResolveHub.Data
                     new SqliteParameter("@sid", studentId)) ?? 0L);
                 if (alreadyJoined > 0) return false;
 
-                using var tx = _connection.BeginTransaction();
+                using var tx = _connection!.BeginTransaction();
                 using (var ins = _connection.CreateCommand())
                 {
                     ins.Transaction = tx;
@@ -767,6 +874,7 @@ namespace ResolveHub.Data
 
         public HashSet<int> GetSupportedComplaintIds(int studentId)
         {
+            if (_isRemoteMode) return RemoteCall<HashSet<int>>(nameof(GetSupportedComplaintIds), studentId);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -783,6 +891,7 @@ namespace ResolveHub.Data
 
         public void IncrementDuplicateCount(int complaintId)
         {
+            if (_isRemoteMode) { RemoteCallVoid(nameof(IncrementDuplicateCount), complaintId); return; }
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -797,6 +906,7 @@ namespace ResolveHub.Data
 
         public void UpdateComplaintStatus(int complaintId, ComplaintStatus status)
         {
+            if (_isRemoteMode) { RemoteCallVoid(nameof(UpdateComplaintStatus), complaintId, status); return; }
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -812,6 +922,7 @@ namespace ResolveHub.Data
 
         public List<Complaint> GetComplaintsByStudent(int studentId)
         {
+            if (_isRemoteMode) return RemoteCall<List<Complaint>>(nameof(GetComplaintsByStudent), studentId);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -831,6 +942,7 @@ namespace ResolveHub.Data
 
         public List<Complaint> GetAllComplaints()
         {
+            if (_isRemoteMode) return RemoteCall<List<Complaint>>(nameof(GetAllComplaints));
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -844,6 +956,7 @@ namespace ResolveHub.Data
 
         public List<Complaint> GetComplaintsForHostel(string hostelName)
         {
+            if (_isRemoteMode) return RemoteCall<List<Complaint>>(nameof(GetComplaintsForHostel), hostelName);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -870,10 +983,15 @@ namespace ResolveHub.Data
             string assignedByRole,
             string? note = null)
         {
+            if (_isRemoteMode)
+            {
+                RemoteCallVoid(nameof(AssignComplaintToUser), complaintId, assigneeId, assigneeName, assigneeRole, assignedById, assignedByName, assignedByRole, note);
+                return;
+            }
             lock (_lock)
             {
                 EnsureConnectionOpen();
-                using var tx = _connection.BeginTransaction();
+                using var tx = _connection!.BeginTransaction();
 
                 ComplaintStatus? currentStatus = null;
                 using (var statusCmd = _connection.CreateCommand())
@@ -929,10 +1047,15 @@ namespace ResolveHub.Data
             string authorRole,
             string? remark = null)
         {
+            if (_isRemoteMode)
+            {
+                RemoteCallVoid(nameof(UpdateComplaintUrgency), complaintId, newUrgency, authorId, authorName, authorRole, remark);
+                return;
+            }
             lock (_lock)
             {
                 EnsureConnectionOpen();
-                using var tx = _connection.BeginTransaction();
+                using var tx = _connection!.BeginTransaction();
 
                 UrgencyLevel oldUrgency = newUrgency;
                 ComplaintStatus? currentStatus = null;
@@ -981,10 +1104,15 @@ namespace ResolveHub.Data
             string? remark,
             bool assignIfUnassigned = false)
         {
+            if (_isRemoteMode)
+            {
+                RemoteCallVoid(nameof(UpdateComplaintWithRemark), complaintId, newStatus, authorId, authorName, authorRole, remark, assignIfUnassigned);
+                return;
+            }
             lock (_lock)
             {
                 EnsureConnectionOpen();
-                using var tx = _connection.BeginTransaction();
+                using var tx = _connection!.BeginTransaction();
 
                 using (var upd = _connection.CreateCommand())
                 {
@@ -1039,11 +1167,16 @@ namespace ResolveHub.Data
             ComplaintStatus? statusSnapshot)
         {
             if (string.IsNullOrWhiteSpace(remark)) return;
+            if (_isRemoteMode)
+            {
+                RemoteCallVoid(nameof(AddComplaintRemark), complaintId, authorId, authorName, authorRole, remark, statusSnapshot);
+                return;
+            }
 
             lock (_lock)
             {
                 EnsureConnectionOpen();
-                using var tx = _connection.BeginTransaction();
+                using var tx = _connection!.BeginTransaction();
 
                 using (var upd = _connection.CreateCommand())
                 {
@@ -1060,6 +1193,7 @@ namespace ResolveHub.Data
 
         public List<ComplaintRemark> GetComplaintRemarks(int complaintId)
         {
+            if (_isRemoteMode) return RemoteCall<List<ComplaintRemark>>(nameof(GetComplaintRemarks), complaintId);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -1078,10 +1212,11 @@ namespace ResolveHub.Data
 
         public void DeleteComplaint(int complaintId)
         {
+            if (_isRemoteMode) { RemoteCallVoid(nameof(DeleteComplaint), complaintId); return; }
             lock (_lock)
             {
                 EnsureConnectionOpen();
-                using var tx = _connection.BeginTransaction();
+                using var tx = _connection!.BeginTransaction();
                 using (var delSup = _connection.CreateCommand())
                 {
                     delSup.Transaction = tx;
@@ -1109,6 +1244,7 @@ namespace ResolveHub.Data
 
         public List<ComplaintRemark> GetAllComplaintRemarks()
         {
+            if (_isRemoteMode) return RemoteCall<List<ComplaintRemark>>(nameof(GetAllComplaintRemarks));
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -1131,6 +1267,11 @@ namespace ResolveHub.Data
             string target,
             string details)
         {
+            if (_isRemoteMode)
+            {
+                RemoteCallVoid(nameof(LogSystemAudit), actorId, actorName, actorRole, action, target, details);
+                return;
+            }
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -1149,6 +1290,7 @@ namespace ResolveHub.Data
 
         public List<SystemAuditLog> GetSystemAuditLogs(int limit = 500)
         {
+            if (_isRemoteMode) return RemoteCall<List<SystemAuditLog>>(nameof(GetSystemAuditLogs), limit);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -1179,6 +1321,7 @@ namespace ResolveHub.Data
 
         public List<NetworkDevice> GetNetworkDevices()
         {
+            if (_isRemoteMode) return RemoteCall<List<NetworkDevice>>(nameof(GetNetworkDevices));
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -1209,6 +1352,7 @@ namespace ResolveHub.Data
 
         public int UpsertNetworkDevice(NetworkDevice device)
         {
+            if (_isRemoteMode) return RemoteCall<int>(nameof(UpsertNetworkDevice), device);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -1239,6 +1383,7 @@ namespace ResolveHub.Data
 
         public void UpdateNetworkDevicePing(int deviceId, double? avgLatencyMs, int lossPct, string status)
         {
+            if (_isRemoteMode) { RemoteCallVoid(nameof(UpdateNetworkDevicePing), deviceId, avgLatencyMs, lossPct, status); return; }
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -1259,6 +1404,7 @@ namespace ResolveHub.Data
 
         public void DeleteNetworkDevice(int deviceId)
         {
+            if (_isRemoteMode) { RemoteCallVoid(nameof(DeleteNetworkDevice), deviceId); return; }
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -1268,6 +1414,7 @@ namespace ResolveHub.Data
 
         public DatabaseStats GetDatabaseStats()
         {
+            if (_isRemoteMode) return RemoteCall<DatabaseStats>(nameof(GetDatabaseStats));
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -1305,6 +1452,12 @@ namespace ResolveHub.Data
 
         public void BackupDatabase(string destinationPath)
         {
+            if (_isRemoteMode)
+            {
+                byte[] bytes = RemoteCall<byte[]>("GetDatabaseBackupBytes");
+                File.WriteAllBytes(destinationPath, bytes);
+                return;
+            }
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -1318,6 +1471,7 @@ namespace ResolveHub.Data
 
         public void OptimizeDatabase()
         {
+            if (_isRemoteMode) { RemoteCallVoid(nameof(OptimizeDatabase)); return; }
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -1328,6 +1482,7 @@ namespace ResolveHub.Data
 
         public List<string> GetOrphanedUploadFiles()
         {
+            if (_isRemoteMode) return RemoteCall<List<string>>(nameof(GetOrphanedUploadFiles));
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -1356,6 +1511,7 @@ namespace ResolveHub.Data
 
         public int DeleteOrphanedUploadFiles()
         {
+            if (_isRemoteMode) return RemoteCall<int>(nameof(DeleteOrphanedUploadFiles));
             var orphans = GetOrphanedUploadFiles();
             int deleted = 0;
             foreach (var file in orphans)
@@ -1372,6 +1528,7 @@ namespace ResolveHub.Data
 
         public List<ComplaintRemark> GetAllComplaintRemarksForHostel(string hostelName)
         {
+            if (_isRemoteMode) return RemoteCall<List<ComplaintRemark>>(nameof(GetAllComplaintRemarksForHostel), hostelName);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -1391,6 +1548,7 @@ namespace ResolveHub.Data
 
         public List<StudentSummary> GetAllStudentsInHostel(string hostelName)
         {
+            if (_isRemoteMode) return RemoteCall<List<StudentSummary>>(nameof(GetAllStudentsInHostel), hostelName);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -1447,6 +1605,7 @@ namespace ResolveHub.Data
 
         public List<StudentSummary> GetStudentsForHostelComplaints(string hostelName)
         {
+            if (_isRemoteMode) return RemoteCall<List<StudentSummary>>(nameof(GetStudentsForHostelComplaints), hostelName);
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -1502,10 +1661,11 @@ namespace ResolveHub.Data
 
         public void UpdateUserProfile(int userId, string fullName, string roomNumber, string? newPasswordHash = null)
         {
+            if (_isRemoteMode) { RemoteCallVoid(nameof(UpdateUserProfile), userId, fullName, roomNumber, newPasswordHash); return; }
             lock (_lock)
             {
                 EnsureConnectionOpen();
-                using var tx = _connection.BeginTransaction();
+                using var tx = _connection!.BeginTransaction();
 
                 using (var upd = _connection.CreateCommand())
                 {
@@ -1569,6 +1729,7 @@ namespace ResolveHub.Data
 
         public string GenerateComplaintNumber()
         {
+            if (_isRemoteMode) return RemoteCall<string>(nameof(GenerateComplaintNumber));
             lock (_lock)
             {
                 EnsureConnectionOpen();
@@ -1700,7 +1861,7 @@ namespace ResolveHub.Data
 
         private SqliteCommand CreateCommand(string sql, params SqliteParameter[] parameters)
         {
-            var cmd = _connection.CreateCommand();
+            var cmd = _connection!.CreateCommand();
             cmd.CommandText = sql;
             foreach (var p in parameters) cmd.Parameters.Add(p);
             return cmd;
@@ -1711,8 +1872,11 @@ namespace ResolveHub.Data
             if (_disposed) return;
             lock (_lock)
             {
-                _connection.Close();
-                _connection.Dispose();
+                if (_connection is not null)
+                {
+                    _connection.Close();
+                    _connection.Dispose();
+                }
                 _disposed = true;
             }
             GC.SuppressFinalize(this);

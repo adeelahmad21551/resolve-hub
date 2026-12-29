@@ -1,10 +1,13 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using ResolveHub.Config;
 using ResolveHub.Core.Models;
 using ResolveHub.Core.Security;
 using ResolveHub.Data;
+using ResolveHub.Network;
 using ResolveHub.UI.Theme;
 
 namespace ResolveHub.UI.Forms
@@ -14,18 +17,25 @@ namespace ResolveHub.UI.Forms
     {
 
         private readonly DatabaseService _db;
+        private readonly bool            _allowModeSwitch;
 
-        private TextBox  _txtEmail    = null!;
-        private TextBox  _txtPassword = null!;
-        private Button   _btnLogin    = null!;
-        private Label    _lblError    = null!;
-        private CheckBox _chkShowPwd  = null!;
-        private LinkLabel _lnkRegister = null!;
+        private TextBox   _txtEmail      = null!;
+        private TextBox   _txtPassword   = null!;
+        private Button    _btnLogin      = null!;
+        private Label     _lblError      = null!;
+        private CheckBox  _chkShowPwd    = null!;
+        private LinkLabel _lnkRegister   = null!;
+        private TextBox?  _txtServerIp;
+        private TextBox?  _txtServerPort;
+        private Label?    _lblNetStatus;
 
-        public LoginForm(DatabaseService db)
+        public LoginForm(DatabaseService db, bool allowModeSwitch = true)
         {
-            _db = db ?? throw new ArgumentNullException(nameof(db));
+            _db              = db ?? throw new ArgumentNullException(nameof(db));
+            _allowModeSwitch = allowModeSwitch;
             InitializeComponent();
+            if (_allowModeSwitch && _db.IsRemoteMode)
+                Shown += async (_, _) => await TestServerConnectionAsync(silentSuccess: false);
         }
 
         private void InitializeComponent()
@@ -143,15 +153,150 @@ namespace ResolveHub.UI.Forms
                 RowCount    = 3,
                 BackColor   = Color.Transparent
             };
-            centreLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 15f));
-            centreLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 70f));
+            centreLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, _allowModeSwitch ? 92 : 40));
+            centreLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 85f));
             centreLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 15f));
             outer.Controls.Add(centreLayout);
+
+            if (_allowModeSwitch)
+                centreLayout.Controls.Add(BuildNetworkBar(), 0, 0);
 
             var card = BuildCard();
             centreLayout.Controls.Add(card, 0, 1);
 
             return outer;
+        }
+
+        private Panel BuildNetworkBar()
+        {
+            var wrap = new Panel
+            {
+                Dock    = DockStyle.Fill,
+                Padding = new Padding(0, 14, 0, 8),
+                BackColor = Color.Transparent
+            };
+
+            var bar = new Panel
+            {
+                Dock      = DockStyle.Fill,
+                BackColor = AppTheme.Surface,
+                Padding   = new Padding(12, 8, 12, 8)
+            };
+            bar.Paint += PaintCardBorder;
+
+            var lblHost = AppTheme.TextLabel("Server IP:", AppTheme.FontCaption, AppTheme.TextMedium);
+            _txtServerIp = new TextBox
+            {
+                Font        = AppTheme.FontBodySmall,
+                BackColor   = AppTheme.Background,
+                ForeColor   = AppTheme.TextDark,
+                BorderStyle = BorderStyle.FixedSingle,
+                Text        = _db.IsRemoteMode ? _db.RemoteHost : AppSettings.ServerHost,
+                Width       = 130
+            };
+
+            var lblPort = AppTheme.TextLabel("Port:", AppTheme.FontCaption, AppTheme.TextMedium);
+            _txtServerPort = new TextBox
+            {
+                Font        = AppTheme.FontBodySmall,
+                BackColor   = AppTheme.Background,
+                ForeColor   = AppTheme.TextDark,
+                BorderStyle = BorderStyle.FixedSingle,
+                Text        = (_db.IsRemoteMode ? _db.RemotePort : AppSettings.ServerPort).ToString(),
+                Width       = 55
+            };
+
+            var btnConnect = AppTheme.PrimaryButton("Connect");
+            btnConnect.Height      = 28;
+            btnConnect.MinimumSize = new Size(82, 28);
+            btnConnect.Font        = AppTheme.FontBodySmall;
+            btnConnect.Padding     = new Padding(8, 2, 8, 2);
+            btnConnect.Click += async (_, _) => await ConnectRemoteAsync();
+
+            var btnLocal = AppTheme.GhostButton("Local");
+            btnLocal.Height      = 28;
+            btnLocal.MinimumSize = new Size(64, 28);
+            btnLocal.Font        = AppTheme.FontBodySmall;
+            btnLocal.Click += (_, _) =>
+            {
+                _db.EnableLocalMode();
+                AppSettings.SaveNetworkConfig(AppSettings.TcpHost, AppSettings.TcpPort, false);
+                if (_lblNetStatus != null)
+                {
+                    _lblNetStatus.Text      = "● Local Offline Mode (this laptop's database)";
+                    _lblNetStatus.ForeColor = AppTheme.TextMedium;
+                }
+            };
+
+            _lblNetStatus = AppTheme.TextLabel(
+                _db.IsRemoteMode
+                    ? $"● Remote Client -> {_db.RemoteHost}:{_db.RemotePort} (checking…)"
+                    : "● Local Offline Mode (this laptop's database)",
+                AppTheme.FontCaption,
+                _db.IsRemoteMode ? AppTheme.Primary : AppTheme.TextMedium);
+
+            bar.Controls.AddRange([lblHost, _txtServerIp, lblPort, _txtServerPort, btnConnect, btnLocal, _lblNetStatus]);
+            bar.Resize += (_, _) =>
+            {
+                lblHost.Location        = new Point(10, 10);
+                _txtServerIp.Location   = new Point(lblHost.Right + 4, 7);
+                lblPort.Location        = new Point(_txtServerIp.Right + 8, 10);
+                _txtServerPort.Location = new Point(lblPort.Right + 4, 7);
+                btnConnect.Location     = new Point(_txtServerPort.Right + 8, 6);
+                btnLocal.Location       = new Point(btnConnect.Right + 6, 6);
+                _lblNetStatus.Location  = new Point(10, 38);
+            };
+
+            wrap.Controls.Add(bar);
+            return wrap;
+        }
+
+        private async Task ConnectRemoteAsync()
+        {
+            if (_txtServerIp == null || _txtServerPort == null || _lblNetStatus == null) return;
+            string host = _txtServerIp.Text.Trim();
+            if (string.IsNullOrWhiteSpace(host) ||
+                !int.TryParse(_txtServerPort.Text.Trim(), out int port) ||
+                port <= 0 || port > 65535)
+            {
+                _lblNetStatus.ForeColor = AppTheme.Danger;
+                _lblNetStatus.Text      = "● Enter a valid Server IP and Port (1–65535).";
+                return;
+            }
+
+            _db.EnableRemoteClient(host, port);
+            AppSettings.SaveNetworkConfig(host, port, true);
+            await TestServerConnectionAsync(silentSuccess: false);
+        }
+
+        private async Task TestServerConnectionAsync(bool silentSuccess)
+        {
+            if (_lblNetStatus == null || _lblNetStatus.IsDisposed) return;
+
+            string host = _db.RemoteHost;
+            int    port = _db.RemotePort;
+            _lblNetStatus.ForeColor = AppTheme.TextMedium;
+            _lblNetStatus.Text      = $"● Connecting to {host}:{port}…";
+
+            var sw = Stopwatch.StartNew();
+            var resp = await LocalTcpClient.SendAsync(host, port, "PING");
+            sw.Stop();
+
+            if (IsDisposed || _lblNetStatus.IsDisposed) return;
+
+            if (resp.Success)
+            {
+                if (!silentSuccess)
+                {
+                    _lblNetStatus.ForeColor = AppTheme.Success;
+                    _lblNetStatus.Text      = $"● Connected to Server {host}:{port} ({sw.ElapsedMilliseconds} ms)";
+                }
+            }
+            else
+            {
+                _lblNetStatus.ForeColor = AppTheme.Danger;
+                _lblNetStatus.Text      = $"● Server unreachable at {host}:{port} — start Server on host laptop";
+            }
         }
 
         private Panel BuildCard()
